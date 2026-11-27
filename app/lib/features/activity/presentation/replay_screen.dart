@@ -50,6 +50,7 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
   Route? _route;
   List<GeoPoint> _geometry = const [];
   List<TrackPoint>? _activityTrack;
+  TrackAnalytics? _analytics;
 
   @override
   void initState() {
@@ -101,6 +102,30 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
         return;
       }
 
+      // Analytics uses the processed track when present; raw fixes are the
+      // fallback so older recordings still show elevation in the HUD.
+      final replayTrack = activity.track != null && activity.track!.isNotEmpty
+          ? activity.track!
+          : [
+              for (final fix in fixes)
+                TrackPoint(
+                  position: GeoPoint(
+                    latitude: fix.latitude,
+                    longitude: fix.longitude,
+                  ),
+                  altitudeMeters: fix.altitudeMeters,
+                  timestamp: fix.timestamp,
+                ),
+            ];
+      final engine = ref.read(engineServiceProvider);
+      TrackAnalytics? analytics;
+      try {
+        analytics = await engine.analyzeTrack(points: replayTrack);
+      } catch (_) {
+        // Elevation is additive: a failed analysis must not block replay.
+        analytics = null;
+      }
+
       Route? route;
       List<GeoPoint>? routeGeometry;
       final routeId = activity.routeId;
@@ -126,8 +151,6 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
           ];
         }
       }
-
-      final engine = ref.read(engineServiceProvider);
 
       List<AttemptSample>? ghostSamples;
       if (route?.personalBest case final pb?) {
@@ -159,7 +182,8 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
       setState(() {
         _route = route;
         _geometry = geometry;
-        _activityTrack = activity.track;
+        _activityTrack = replayTrack;
+        _analytics = analytics;
         _handle = handle;
         _snapshot = snap;
         _loading = false;
@@ -242,6 +266,15 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
       ),
       body: _buildBody(context),
     );
+  }
+
+  /// Compact total ascent/descent for the HUD. The engine prefers its robust
+  /// estimate, so GPS altitude jitter does not inflate the readout.
+  String _elevationLabel(TrackAnalytics? analytics) {
+    final gain = analytics?.displayElevationGainMeters;
+    final loss = analytics?.displayElevationLossMeters;
+    if (gain == null && loss == null) return '—';
+    return '+${(gain ?? 0).round()} / -${(loss ?? 0).round()} m';
   }
 
   String _title() {
@@ -399,9 +432,9 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
                   ),
                   Expanded(
                     child: HudMetric(
-                      key: const ValueKey('replay-fixes'),
-                      label: 'FIXES',
-                      value: '${snap.appliedFixes}',
+                      key: const ValueKey('replay-elevation'),
+                      label: 'ELEV',
+                      value: _elevationLabel(_analytics),
                     ),
                   ),
                 ],
@@ -432,7 +465,10 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     if (_activityTrack != null && _activityTrack!.isNotEmpty)
-                      ReplayAnalysisPanel(track: _activityTrack!),
+                      ReplayAnalysisPanel(
+                        track: _activityTrack!,
+                        analytics: _analytics,
+                      ),
                   ],
                 ),
               ),
@@ -591,87 +627,58 @@ class _ReplayControls extends StatelessWidget {
 /// Analysis panel shown under the replay map when the analysis toggle is on.
 /// Surfaces engine-computed TrackAnalytics (pace, speed, elevation, quality)
 /// for the recorded track so replay doubles as a review tool.
-class ReplayAnalysisPanel extends ConsumerStatefulWidget {
-  const ReplayAnalysisPanel({super.key, required this.track});
+class ReplayAnalysisPanel extends StatelessWidget {
+  const ReplayAnalysisPanel({
+    super.key,
+    required this.track,
+    required this.analytics,
+  });
 
   final List<TrackPoint> track;
 
-  @override
-  ConsumerState<ReplayAnalysisPanel> createState() =>
-      _ReplayAnalysisPanelState();
-}
-
-class _ReplayAnalysisPanelState extends ConsumerState<ReplayAnalysisPanel> {
-  late Future<TrackAnalytics> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = ref.read(engineServiceProvider).analyzeTrack(points: widget.track);
-  }
-
-  @override
-  void didUpdateWidget(covariant ReplayAnalysisPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.track != widget.track) {
-      _future = ref.read(engineServiceProvider).analyzeTrack(points: widget.track);
-    }
-  }
+  /// Computed once when replay opens, so the HUD and this panel agree.
+  final TrackAnalytics? analytics;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    return FutureBuilder<TrackAnalytics>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(
-            child: Padding(
-              padding: EdgeInsets.all(AppSpacing.md),
-              child: CircularProgressIndicator(),
+    final a = analytics;
+    if (a == null) {
+      return Text(
+        'Analytics unavailable.',
+        style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
+      );
+    }
+    final hasElev = track.any((p) => p.altitudeMeters != null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Distance ${a.distanceMeters.toStringAsFixed(0)} m · '
+          'Moving ${Elapsed.seconds(a.movingTimeMs / 1000.0).formatClock()} · '
+          'Avg pace ${a.averagePaceMsPerKm == null ? '—' : '${Elapsed.seconds(a.averagePaceMsPerKm! / 1000.0).format()} /km'} · '
+          'Max speed ${a.maxSpeedMps == null ? '—' : '${(a.maxSpeedMps! * 3.6).toStringAsFixed(1)} km/h'}',
+          style: textTheme.bodySmall,
+        ),
+        if (a.displayElevationGainMeters != null)
+          Text(
+            'Elev +${a.displayElevationGainMeters!.toStringAsFixed(0)} / '
+            '-${a.displayElevationLossMeters?.toStringAsFixed(0) ?? '0'} m',
+            style: textTheme.bodySmall?.copyWith(
+              color: AppColors.textSecondary,
             ),
-          );
-        }
-        if (snapshot.hasError || !snapshot.hasData) {
-          return Text(
-            'Analytics unavailable.',
-            style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
-          );
-        }
-        final a = snapshot.data!;
-        final hasElev =
-            widget.track.any((p) => p.altitudeMeters != null);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Distance ${a.distanceMeters.toStringAsFixed(0)} m · '
-              'Moving ${Elapsed.seconds(a.movingTimeMs / 1000.0).formatClock()} · '
-              'Avg pace ${a.averagePaceMsPerKm == null ? '—' : '${Elapsed.seconds(a.averagePaceMsPerKm! / 1000.0).format()} /km'} · '
-              'Max speed ${a.maxSpeedMps == null ? '—' : '${(a.maxSpeedMps! * 3.6).toStringAsFixed(1)} km/h'}',
-              style: textTheme.bodySmall,
-            ),
-            if (a.displayElevationGainMeters != null)
-              Text(
-                'Elev +${a.displayElevationGainMeters!.toStringAsFixed(0)} / '
-                '-${a.displayElevationLossMeters?.toStringAsFixed(0) ?? '0'} m',
-                style: textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            if (hasElev) ...[
-              const SizedBox(height: AppSpacing.sm),
-              RepaintBoundary(child: ElevationProfile(track: widget.track)),
-            ],
-            Text(
-              'GPS quality: ${a.quality.acceptedSamples} accepted, '
-              '${a.quality.rejectedSamples} rejected, '
-              '${(a.quality.coverageRatio * 100).toStringAsFixed(0)}% coverage',
-              style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
-            ),
-          ],
-        );
-      },
+          ),
+        if (hasElev) ...[
+          const SizedBox(height: AppSpacing.sm),
+          RepaintBoundary(child: ElevationProfile(track: track)),
+        ],
+        Text(
+          'GPS quality: ${a.quality.acceptedSamples} accepted, '
+          '${a.quality.rejectedSamples} rejected, '
+          '${(a.quality.coverageRatio * 100).toStringAsFixed(0)}% coverage',
+          style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
+        ),
+      ],
     );
   }
 }

@@ -12,8 +12,10 @@ library;
 import 'package:flutter/material.dart' hide Route;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:against_yesterday/app/dependencies.dart';
 import 'package:against_yesterday/core/theme/app_theme.dart';
 import 'package:against_yesterday/core/units.dart';
+import 'package:against_yesterday/engine/engine_service.dart';
 import 'package:against_yesterday/engine/fake_engine.dart';
 import 'package:against_yesterday/engine/models.dart';
 import 'package:against_yesterday/features/activity/presentation/replay_screen.dart';
@@ -25,7 +27,8 @@ import 'test_catalog.dart';
 void main() {
   // A deterministic 1 Hz recording of the River Loop, so replay time maps
   // straight onto fixes.
-  final recording = FakeEngineService().generateRecording();
+  final fakeEngine = FakeEngineService();
+  final recording = fakeEngine.generateRecording();
   final fixes = [
     for (final p in recording)
       GpsFix(
@@ -50,15 +53,23 @@ void main() {
     rawFixes: fixes,
   );
 
-  Future<_RecordingMapSurface> pumpReplay(WidgetTester tester) async {
+  Future<_RecordingMapSurface> pumpReplay(
+    WidgetTester tester, {
+    Activity? replayActivity,
+    EngineService? engine,
+  }) async {
     final surface = _RecordingMapSurface();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           persistenceStoreProvider.overrideWithValue(
-            seededStore(activities: [activity], routes: [riverLoopRoute]),
+            seededStore(
+              activities: [replayActivity ?? activity],
+              routes: [riverLoopRoute],
+            ),
           ),
           mapSurfaceProvider.overrideWithValue(surface),
+          if (engine != null) engineServiceProvider.overrideWithValue(engine),
         ],
         child: MaterialApp(
           theme: buildAppTheme(),
@@ -111,6 +122,69 @@ void main() {
       reason: 'the surface must be handed the new position, not the start',
     );
     expect(scene.followLocked, isTrue);
+  });
+
+  testWidgets('replay HUD shows total elevation instead of fix count',
+      (tester) async {
+    final midpoint = recording.length ~/ 2;
+    final elevationTrack = [
+      for (var i = 0; i < recording.length; i++)
+        TrackPoint(
+          position: recording[i].position,
+          altitudeMeters: i < midpoint
+              ? 100.0 + i * 2.0
+              : 100.0 + (recording.length - 1 - i) * 2.0,
+          timestamp: recording[i].timestamp,
+        ),
+    ];
+    final analytics = await fakeEngine.analyzeTrack(points: elevationTrack);
+    final gain = analytics.displayElevationGainMeters;
+    final loss = analytics.displayElevationLossMeters;
+    expect(gain, isNotNull);
+    expect(gain, greaterThan(0));
+    expect(loss, isNotNull);
+    expect(loss, greaterThan(0));
+
+    final elevated = Activity(
+      id: 'act-replay',
+      routeId: FakeEngineService.riverLoopId,
+      startedAt: recording.first.timestamp,
+      duration: activity.duration,
+      distance: activity.distance,
+      track: elevationTrack,
+      rawFixes: [
+        for (final point in elevationTrack)
+          GpsFix(
+            timestamp: point.timestamp,
+            latitude: point.position.latitude,
+            longitude: point.position.longitude,
+            altitudeMeters: point.altitudeMeters,
+          ),
+      ],
+    );
+
+    await pumpReplay(tester, replayActivity: elevated, engine: fakeEngine);
+
+    expect(find.text('FIXES'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('replay-elevation')),
+        matching: find.text('+${gain!.round()} / -${loss!.round()} m'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('replay HUD falls back when the track has no altitude',
+      (tester) async {
+    await pumpReplay(tester, engine: fakeEngine);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('replay-elevation')),
+        matching: find.text('—'),
+      ),
+      findsOneWidget,
+    );
   });
 }
 
