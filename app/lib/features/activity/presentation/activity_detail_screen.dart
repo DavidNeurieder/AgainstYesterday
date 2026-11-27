@@ -425,13 +425,15 @@ class TrackAnalyticsSection extends ConsumerWidget {
                       ? '—'
                       : '${(a.maxSpeedMps! * 3.6).toStringAsFixed(2)} km/h',
                 ),
-                if (a.displayElevationGainMeters != null)
+                if (a.quality.hasElevationData &&
+                    a.displayElevationGainMeters != null)
                   _AnalyticsRow(
                     key: const ValueKey('analytics-elev-gain'),
                     label: 'Elevation gain',
                     value: '${a.displayElevationGainMeters!.toStringAsFixed(1)} m',
                   ),
-                if (a.displayElevationLossMeters != null)
+                if (a.quality.hasElevationData &&
+                    a.displayElevationLossMeters != null)
                   _AnalyticsRow(
                     key: const ValueKey('analytics-elev-loss'),
                     label: 'Elevation loss',

@@ -271,6 +271,9 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
   /// Compact total ascent/descent for the HUD. The engine prefers its robust
   /// estimate, so GPS altitude jitter does not inflate the readout.
   String _elevationLabel(TrackAnalytics? analytics) {
+    // The native engine historically serialized zero totals for tracks with
+    // no altitude samples. Treat that as unavailable, not as flat terrain.
+    if (analytics?.quality.hasElevationData != true) return '—';
     final gain = analytics?.displayElevationGainMeters;
     final loss = analytics?.displayElevationLossMeters;
     if (gain == null && loss == null) return '—';
@@ -660,7 +663,7 @@ class ReplayAnalysisPanel extends StatelessWidget {
           'Max speed ${a.maxSpeedMps == null ? '—' : '${(a.maxSpeedMps! * 3.6).toStringAsFixed(1)} km/h'}',
           style: textTheme.bodySmall,
         ),
-        if (a.displayElevationGainMeters != null)
+        if (a.quality.hasElevationData && a.displayElevationGainMeters != null)
           Text(
             'Elev +${a.displayElevationGainMeters!.toStringAsFixed(0)} / '
             '-${a.displayElevationLossMeters?.toStringAsFixed(0) ?? '0'} m',

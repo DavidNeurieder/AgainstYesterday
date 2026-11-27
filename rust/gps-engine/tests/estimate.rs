@@ -286,6 +286,27 @@ fn analytics_exposes_robust_elevation_additively() {
 }
 
 #[test]
+fn analytics_without_altitude_reports_elevation_as_absent() {
+    let points = (0..20)
+        .map(|index| TrackPoint::new(timestamp(index as f64), coordinate()))
+        .collect();
+    let track = Track::new(points).expect("track");
+    let analytics = TrackAnalytics::from_track(&track, &MovingConfig::default());
+
+    assert!(!analytics.quality.has_elevation_data);
+    assert_eq!(analytics.elevation_gain_m, None);
+    assert_eq!(analytics.elevation_loss_m, None);
+    assert_eq!(analytics.robust_elevation_gain_m, None);
+    assert_eq!(analytics.robust_elevation_loss_m, None);
+
+    let json = analytics.to_json();
+    assert!(json.contains("\"elevation_gain_m\":null"));
+    assert!(json.contains("\"elevation_loss_m\":null"));
+    assert!(json.contains("\"robust_elevation_gain_m\":null"));
+    assert!(json.contains("\"robust_elevation_loss_m\":null"));
+}
+
+#[test]
 fn analytics_exposes_rolling_best_pace_additively() {
     let points = (0..80)
         .map(|index| {

@@ -131,10 +131,14 @@ impl TrackAnalytics {
                 Some(acc.map_or(v, |a| a.max(v)))
             });
 
-        let elevation_gain = Some(track.elevation_gain());
-        let elevation_loss = Some(track.elevation_loss());
-        let robust_elevation_gain = Some(elevation::gain(track));
-        let robust_elevation_loss = Some(elevation::loss(track));
+        // A track without altitude has no elevation *data*, not zero ascent.
+        // Serialize absent totals as null so clients cannot show "+0 / -0 m"
+        // for a GPX trace that never carried <ele> samples.
+        let has_altitude = track.points().iter().any(|p| p.altitude().is_some());
+        let elevation_gain = has_altitude.then(|| track.elevation_gain());
+        let elevation_loss = has_altitude.then(|| track.elevation_loss());
+        let robust_elevation_gain = has_altitude.then(|| elevation::gain(track));
+        let robust_elevation_loss = has_altitude.then(|| elevation::loss(track));
         let (elev_min, elev_max) = elevation_range(track);
 
         let pace_samples = pace_samples(track, 100.0);
@@ -154,7 +158,6 @@ impl TrackAnalytics {
         }
 
         let accepted = track.len() as u32;
-        let has_altitude = track.points().iter().any(|p| p.altitude().is_some());
 
         let quality = AnalyticsQuality {
             accepted_samples: accepted,

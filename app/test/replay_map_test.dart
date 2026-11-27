@@ -186,6 +186,46 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('zero totals without elevation data still read as unavailable',
+      (tester) async {
+    await pumpReplay(tester, engine: _ZeroElevationEngine());
+
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('replay-elevation')),
+        matching: find.text('—'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('replay-analysis')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Elev +'), findsNothing);
+  });
+}
+
+/// Mimics the legacy native payload: zero totals with no altitude samples.
+class _ZeroElevationEngine extends FakeEngineService {
+  @override
+  Future<TrackAnalytics> analyzeTrack({required List<TrackPoint> points}) async {
+    return TrackAnalytics(
+      distanceMeters: 0,
+      elapsedTimeMs: 0,
+      movingTimeMs: 0,
+      pausedTimeMs: 0,
+      stoppedTimeMs: 0,
+      robustElevationGainMeters: 0,
+      robustElevationLossMeters: 0,
+      quality: const TrackAnalyticsQuality(
+        acceptedSamples: 0,
+        rejectedSamples: 0,
+        coverageRatio: 1,
+        gpsGapCount: 0,
+        hasSufficientDistance: true,
+        hasElevationData: false,
+      ),
+    );
+  }
 }
 
 /// Captures the scene a screen asked to draw, without a native map.
