@@ -98,6 +98,7 @@ Map<String, Object?> _activityJson(Activity a) {
     'route_id': ?a.routeId,
     'started_at': a.startedAt.toUtc().toIso8601String(),
     'duration_s': ?a.duration?.seconds,
+    'clock_elapsed_s': ?a.clockElapsed?.seconds,
     'distance_m': ?a.distance?.meters,
     'performance': ?a.performance,
     if (track != null) 'track': [for (final p in track) _pointJson(p)],
@@ -113,6 +114,9 @@ Activity _activityFrom(Map<String, Object?> json) => Activity(
   duration: json['duration_s'] == null
       ? null
       : Elapsed.seconds((json['duration_s']! as num).toDouble()),
+  clockElapsed: json['clock_elapsed_s'] == null
+      ? null
+      : Elapsed.seconds((json['clock_elapsed_s']! as num).toDouble()),
   distance: json['distance_m'] == null
       ? null
       : Distance.meters((json['distance_m']! as num).toDouble()),

@@ -185,7 +185,7 @@ class LiveRunScreen extends ConsumerWidget {
                     Expanded(
                       child: HudMetric(
                         label: 'TIME',
-                        value: state.elapsed.format(),
+                        value: state.totalElapsed.format(),
                         prominent: true,
                       ),
                     ),

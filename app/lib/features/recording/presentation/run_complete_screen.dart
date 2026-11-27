@@ -136,11 +136,18 @@ class RunCompleteScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        state.elapsed.formatClock(),
+                        state.totalElapsed.formatClock(),
                         textAlign: TextAlign.center,
                         style: textTheme.headlineMedium?.copyWith(
                           color: AppColors.textSecondary,
                           fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        'TOTAL TIME · MOVING ${state.elapsed.format()}',
+                        textAlign: TextAlign.center,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: AppColors.textSecondary,
                         ),
                       ),
                       const SizedBox(height: AppSpacing.lg),

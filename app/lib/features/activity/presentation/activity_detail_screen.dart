@@ -56,7 +56,7 @@ class ActivityDetailScreen extends ConsumerWidget {
     final routeName = route?.name ?? 'New route';
 
     final distance = activity.distance;
-    final duration = activity.duration;
+    final totalElapsed = activity.totalElapsed;
     final trackMeters = distance?.meters ?? 0;
     // The route, not this run's track, frames the activity map: all runs of
     // the course share the same saved map. The recorded track is overlaid when
@@ -110,11 +110,18 @@ class ActivityDetailScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           Text(
-            duration?.formatClock() ?? '—',
+            totalElapsed?.formatClock() ?? '—',
             textAlign: TextAlign.center,
             style: textTheme.displayMedium?.copyWith(
               fontWeight: FontWeight.w700,
               fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          Text(
+            'TOTAL TIME',
+            textAlign: TextAlign.center,
+            style: textTheme.labelSmall?.copyWith(
+              color: AppColors.textSecondary,
             ),
           ),
           const SizedBox(height: 4),

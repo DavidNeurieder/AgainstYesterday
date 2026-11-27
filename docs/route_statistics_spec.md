@@ -28,8 +28,8 @@ Goal: make route statistics reproducible, deterministic, engine-owned, and hones
 
 | Metric | Definition (canonical) | Notes |
 | --- | --- | --- |
-| Elapsed time | Wall time span of the recording/attempt | Keep distinct from moving time; stored as `Activity.duration` today (confirm semantics per context). |
-| Moving time | Time spent moving (engine/recorder motion-gated) | Use for pace/PB comparisons where the app defines performance by moving effort; must be labeled/defined consistently. |
+| Elapsed time | Wall time span of the recording/attempt, excluding explicit pauses | Stored as `Activity.clockElapsed` for new recordings and shown as the track's total time; older records fall back to `Activity.duration`. |
+| Moving time | Time spent moving (engine/recorder motion-gated) | Stored as `Activity.duration` and used for pace/PB comparisons where the app defines performance by moving effort. |
 | Distance | Along-track/route distance in meters from engine/track processing (route coverage on-route, filtered geodesic for free-run/live where applicable) | Do not recompute with ad-hoc haversine in Dart for authoritative stats except display fallbacks. |
 | Pace | Time per distance (e.g. s/km, min/km) | **Never average per-attempt paces arithmetically.** Derive from aggregate time and aggregate distance (or from a defined best/representative attempt) and state which time basis is used. |
 | Speed | Distance per time (m/s, km/h) | Derived from canonical distance/time; same aggregation rule. |

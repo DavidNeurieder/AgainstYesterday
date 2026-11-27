@@ -132,6 +132,7 @@ class Activity {
     this.routeId,
     required this.startedAt,
     this.duration,
+    this.clockElapsed,
     this.distance,
     this.performance,
     this.track,
@@ -142,7 +143,17 @@ class Activity {
   final String id;
   final String? routeId;
   final DateTime startedAt;
+
+  /// Motion-gated performance time. PBs, ghosts and route statistics compare
+  /// this axis, so a stationary runner cannot manufacture a faster attempt.
   final Elapsed? duration;
+
+  /// Total active wall-clock time of the recording, excluding explicit pauses.
+  /// This is the run's "total time"; `duration` stays the performance basis.
+  /// Older stored activities predate this field, so presentation falls back to
+  /// [duration] through [totalElapsed].
+  final Elapsed? clockElapsed;
+
   final Distance? distance;
 
   /// Provisional result caption (§43), e.g. `24:22 · 1st`.
@@ -160,6 +171,10 @@ class Activity {
   /// recording. Example activities are excluded from personal history and
   /// statistics.
   final bool isExample;
+
+  /// The best available total-time value for this activity. Falls back to the
+  /// stored performance duration for records written before [clockElapsed].
+  Elapsed? get totalElapsed => clockElapsed ?? duration;
 }
 
 /// One attempt reduced to the route axis (GPS → distance ↔ elapsed time).
@@ -676,6 +691,12 @@ class LiveRunState {
 
   /// Typed view of [matchStatus].
   RouteMatchStatus get routeMatchStatus => routeMatchStatusFromCode(matchStatus);
+
+  /// Total active time to show for the run. Callers that construct a state
+  /// without a wall-clock value fall back to the motion-gated elapsed time;
+  /// the controller always supplies [clockElapsed] for a real session.
+  Elapsed get totalElapsed =>
+      clockElapsed.seconds > 0 ? clockElapsed : elapsed;
 }
 
 /// Position along a polyline at [distanceMeters] from its start (linear

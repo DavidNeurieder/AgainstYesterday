@@ -161,6 +161,7 @@ class _RouteRecordSaveScreenState extends ConsumerState<RouteRecordSaveScreen> {
       routeId: route.id,
       startedAt: startedAt,
       duration: state.elapsed,
+      clockElapsed: state.clockElapsed,
       distance: state.distance,
       performance: state.elapsed.format(),
       track: track,

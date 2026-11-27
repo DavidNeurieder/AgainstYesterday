@@ -257,6 +257,7 @@ class _ActivityRowState extends ConsumerState<_ActivityRow> {
         .firstOrNull;
 
     final duration = activity.duration;
+    final totalElapsed = activity.totalElapsed;
     final bestSeconds = activity.routeId == null
         ? null
         : pb.bestSeconds[activity.routeId];
@@ -295,7 +296,7 @@ class _ActivityRowState extends ConsumerState<_ActivityRow> {
                       style: textTheme.titleMedium,
                     ),
                     Text(
-                      duration?.format() ?? '—',
+                      totalElapsed?.format() ?? '—',
                       style: textTheme.titleMedium?.copyWith(
                         color: AppColors.textSecondary,
                         fontFeatures: const [FontFeature.tabularFigures()],

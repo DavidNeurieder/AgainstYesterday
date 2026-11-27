@@ -597,7 +597,10 @@ class RecordingController extends Notifier<LiveRunState?> {
         id: 'act-${session.startedAt.millisecondsSinceEpoch}',
         routeId: routeId,
         startedAt: session.startedAt,
+        // The performance axis stays motion-gated for PB/ghost comparisons;
+        // the wall-clock value is the run's total time shown to the user.
         duration: Elapsed.seconds(snap?.movingSeconds ?? 0),
+        clockElapsed: Elapsed.seconds(_clockSeconds(session)),
         distance: Distance.meters(snap?.distanceMeters ?? 0),
         performance: Elapsed.seconds(snap?.movingSeconds ?? 0).format(),
         track: track,

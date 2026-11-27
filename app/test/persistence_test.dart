@@ -38,6 +38,7 @@ Activity _activity({
       routeId: routeId,
       startedAt: startedAt ?? DateTime.utc(2026, 1, 2, 3, 4, 5),
       duration: const Elapsed.seconds(1502),
+      clockElapsed: const Elapsed.seconds(1560),
       distance: const Distance.kilometers(4.75),
       performance: '24:22 · 1st',
       track: track,
@@ -87,11 +88,21 @@ void main() {
       expect(activity.routeId, 'river-loop');
       expect(activity.startedAt, DateTime.utc(2026, 1, 2, 3, 4, 5));
       expect(activity.duration?.seconds, 1502);
+      expect(activity.clockElapsed?.seconds, 1560);
       expect(activity.performance, '24:22 · 1st');
       expect(activity.track, hasLength(2));
       expect(activity.track![0].altitudeMeters, 34);
       expect(activity.track![0].timestamp.millisecondsSinceEpoch, 1234567890);
       expect(activity.track![1].position, const GeoPoint(latitude: 52.5, longitude: 13.362));
+    });
+
+    test('activities stored before clockElapsed fall back to duration', () {
+      final json =
+          '[{"id":"act-old","started_at":"2026-01-02T03:04:05.000Z",'
+          '"duration_s":1502}]';
+      final decoded = parseActivityList(json).single;
+      expect(decoded.clockElapsed, isNull);
+      expect(decoded.totalElapsed?.seconds, 1502);
     });
 
     test('an activity without a track decodes as null track', () {

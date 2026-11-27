@@ -137,9 +137,14 @@ void main() {
   });
 
   group('the completion header', () {
-    LiveRunState completed({GhostState? gap}) => LiveRunState(
+    LiveRunState completed({
+      GhostState? gap,
+      Elapsed? clockElapsed,
+    }) =>
+        LiveRunState(
           status: RunStatus.completed,
           elapsed: const Elapsed.seconds(222),
+          clockElapsed: clockElapsed ?? const Elapsed.zero(),
           distance: Distance.meters(raceLineLengthMeters),
           pace: const Speed.zero(),
           routeProgress: 1,
@@ -208,6 +213,16 @@ void main() {
       await pumpComplete(tester, completed());
       expect(find.text('RUN COMPLETE'), findsOneWidget);
       expect(headers(tester), 1);
+    });
+
+    testWidgets('completion shows total time, not just moving time',
+        (tester) async {
+      await pumpComplete(
+        tester,
+        completed(clockElapsed: const Elapsed.seconds(300)),
+      );
+      expect(find.text('00:05:00'), findsOneWidget);
+      expect(find.textContaining('MOVING 3:42'), findsOneWidget);
     });
   });
 }

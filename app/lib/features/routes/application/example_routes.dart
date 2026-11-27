@@ -98,6 +98,7 @@ final exampleActivitiesProvider = FutureProvider<List<Activity>>((ref) async {
           routeId: routeId,
           startedAt: startedAt,
           duration: duration,
+          clockElapsed: duration,
           distance: Distance.meters(info.lengthMeters),
           performance: duration?.format(),
           track: trackPoints,

@@ -22,6 +22,70 @@ const _route = Route(
   personalBest: Elapsed.seconds(1470),
 );
 
+/// Makes moving time diverge from wall time so a saved run exposes the
+/// difference between its performance duration and its total elapsed time.
+class _HalfMovingEngine extends FakeEngineService {
+  @override
+  Future<LiveRunHandle> createLiveRun({
+    List<GeoPoint>? route,
+    List<AttemptSample>? ghostSamples,
+  }) async {
+    final handle = await super.createLiveRun(
+      route: route,
+      ghostSamples: ghostSamples,
+    );
+    return _HalfMovingHandle(handle);
+  }
+}
+
+class _HalfMovingHandle implements LiveRunHandle {
+  _HalfMovingHandle(this._inner);
+
+  final LiveRunHandle _inner;
+
+  @override
+  void push(GpsFix fix) => _inner.push(fix);
+
+  @override
+  void pause() => _inner.pause();
+
+  @override
+  void resume() => _inner.resume();
+
+  @override
+  void finish() => _inner.finish();
+
+  @override
+  void seed({required double distanceMeters, required double movingSeconds}) =>
+      _inner.seed(
+        distanceMeters: distanceMeters,
+        movingSeconds: movingSeconds,
+      );
+
+  @override
+  void setGhost(List<AttemptSample>? samples) => _inner.setGhost(samples);
+
+  @override
+  LiveEngineSnapshot snapshot() {
+    final snap = _inner.snapshot();
+    return LiveEngineSnapshot(
+      distanceMeters: snap.distanceMeters,
+      movingSeconds: snap.movingSeconds / 2,
+      paceMps: snap.paceMps,
+      routeProgress: snap.routeProgress,
+      offRouteMeters: snap.offRouteMeters,
+      accuracyMeters: snap.accuracyMeters,
+      position: snap.position,
+      ghost: snap.ghost,
+      matchStatus: snap.matchStatus,
+      matchConfidence: snap.matchConfidence,
+    );
+  }
+
+  @override
+  void dispose() => _inner.dispose();
+}
+
 void main() {
   /// Keeps the autoDispose provider alive while a fake-async test runs.
   ProviderSubscription<LiveRunState?> keepAlive(ProviderContainer c) {
@@ -147,6 +211,34 @@ void main() {
       expect(saved.track, isNotEmpty);
       // The session knew the route, so the activity is tagged with it.
       expect(saved.routeId, FakeEngineService.riverLoopId);
+    });
+  });
+
+  test('finish saves total wall time separately from moving time', () {
+    fakeAsync((async) {
+      final c = ProviderContainer(
+        overrides: [
+          engineServiceProvider.overrideWithValue(_HalfMovingEngine()),
+        ],
+      );
+      addTearDown(c.dispose);
+      keepAlive(c);
+      final notifier = c.read(recordingControllerProvider.notifier);
+      notifier.ensureSession([_route]);
+      async.flushMicrotasks();
+      async.elapse(const Duration(milliseconds: 1000));
+      notifier.beginRun();
+      async.elapse(const Duration(seconds: 30));
+
+      notifier.finishRun();
+      async.elapse(const Duration(milliseconds: 500));
+
+      final saved = c.read(activityRepositoryProvider).single;
+      // The engine reports 30 s of movement, the wrapper halves it to 15 s,
+      // while the wall clock still ran for 30 s. Both must survive persistence.
+      expect(saved.duration?.seconds, closeTo(15, 1));
+      expect(saved.clockElapsed?.seconds, closeTo(30, 1));
+      expect(saved.totalElapsed?.seconds, closeTo(30, 1));
     });
   });
 
