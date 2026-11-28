@@ -62,11 +62,8 @@ pub fn breakdown(track: &Track, config: &ElevationConfig) -> ElevationBreakdown 
         .iter()
         .map(|point| point.altitude())
         .collect();
-    let half = config.median_window / 2;
     let mut raw_gain = 0.0;
     let mut raw_loss = 0.0;
-    let mut gain = 0.0;
-    let mut loss = 0.0;
 
     for index in 1..altitudes.len() {
         let (Some(previous), Some(current)) = (altitudes[index - 1], altitudes[index]) else {
@@ -74,18 +71,15 @@ pub fn breakdown(track: &Track, config: &ElevationConfig) -> ElevationBreakdown 
         };
         raw_gain += (current - previous).max(0.0);
         raw_loss += (previous - current).max(0.0);
+    }
 
-        let (Some(previous), Some(current)) = (
-            window_median(&altitudes, index - 1, half),
-            window_median(&altitudes, index, half),
-        ) else {
-            continue;
-        };
-        let delta = current - previous;
-        if delta > config.noise_threshold_m {
-            gain += delta;
-        } else if delta < -config.noise_threshold_m {
-            loss += -delta;
+    let mut gain = 0.0;
+    let mut loss = 0.0;
+    for step in steps_from_altitudes(&altitudes, &config) {
+        if step > 0.0 {
+            gain += step;
+        } else if step < 0.0 {
+            loss += -step;
         }
     }
 
@@ -95,6 +89,41 @@ pub fn breakdown(track: &Track, config: &ElevationConfig) -> ElevationBreakdown 
         gain_m: gain,
         loss_m: loss,
     }
+}
+
+/// Noise-filtered altitude change at each point index, with index 0 always 0.
+///
+/// Positive entries are climbing, negative entries descending, in meters. The
+/// same steps drive the final totals and the cumulative samples exposed to
+/// replay, so the HUD's "so far" values land exactly on the summary at the end.
+pub fn filtered_steps(track: &Track) -> Vec<f64> {
+    let altitudes: Vec<Option<f64>> = track
+        .points()
+        .iter()
+        .map(|point| point.altitude())
+        .collect();
+    steps_from_altitudes(&altitudes, &ElevationConfig::default())
+}
+
+fn steps_from_altitudes(altitudes: &[Option<f64>], config: &ElevationConfig) -> Vec<f64> {
+    let config = config.clamped();
+    let half = config.median_window / 2;
+    let mut steps = vec![0.0; altitudes.len()];
+    for (index, step) in steps.iter_mut().enumerate().skip(1) {
+        let (Some(previous), Some(current)) = (
+            window_median(altitudes, index - 1, half),
+            window_median(altitudes, index, half),
+        ) else {
+            continue;
+        };
+        let delta = current - previous;
+        *step = if delta.abs() > config.noise_threshold_m {
+            delta
+        } else {
+            0.0
+        };
+    }
+    steps
 }
 
 /// Robust gain with the default noise bounds.

@@ -179,13 +179,11 @@ final class RustEngineService implements EngineService {
               paceMsPerKm: (m['pace_ms_per_km'] as num).toInt());
         })
         .toList(growable: false);
-    final elevSamples = (json['elevation_samples'] as List<dynamic>? ?? [])
-        .map((e) {
-          final m = e as Map<String, dynamic>;
-          return (distanceMeters: (m['distance_m'] as num).toDouble(),
-              elevationMeters: (m['elevation_m'] as num).toDouble());
-        })
-        .toList(growable: false);
+    final elevSamples = _elevationSamples(json['elevation_samples'], 'elevation_m');
+    final elevGainSamples =
+        _elevationSamples(json['elevation_gain_samples'], 'gain_m');
+    final elevLossSamples =
+        _elevationSamples(json['elevation_loss_samples'], 'loss_m');
     return TrackAnalytics(
       distanceMeters: (json['distance_m'] as num).toDouble(),
       elapsedTimeMs: (json['elapsed_time_ms'] as num).toInt(),
@@ -210,6 +208,8 @@ final class RustEngineService implements EngineService {
       paceSamples: paceSamples,
       smoothedPaceSamples: smoothedPaceSamples,
       elevationSamples: elevSamples,
+      elevationGainSamples: elevGainSamples,
+      elevationLossSamples: elevLossSamples,
       quality: TrackAnalyticsQuality(
         acceptedSamples: (quality['accepted_samples'] as num).toInt(),
         rejectedSamples: (quality['rejected_samples'] as num).toInt(),
@@ -759,6 +759,22 @@ final List<GeoPoint> _recordingGeometry = const [
   GeoPoint(latitude: 52.5000, longitude: 13.3620),
   GeoPoint(latitude: 52.5050, longitude: 13.3600),
 ];
+
+/// Reads one engine sample series. Older engines omit the cumulative keys, so
+/// a missing series stays empty instead of failing analysis.
+List<({double distanceMeters, double elevationMeters})> _elevationSamples(
+  Object? raw,
+  String valueKey,
+) =>
+    (raw as List<dynamic>? ?? const <dynamic>[])
+        .map((e) {
+          final m = e as Map<String, dynamic>;
+          return (
+            distanceMeters: (m['distance_m'] as num).toDouble(),
+            elevationMeters: (m[valueKey] as num).toDouble(),
+          );
+        })
+        .toList(growable: false);
 
 // ---------------------------------------------------------------------------
 // Binary wire codec (mirror of capi.rs)

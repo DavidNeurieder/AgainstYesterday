@@ -88,6 +88,7 @@ class Route {
     required this.name,
     required this.distance,
     required this.geometry,
+    this.elevations = const [],
     this.attemptCount = 0,
     this.personalBest,
     this.isExample = false,
@@ -97,6 +98,12 @@ class Route {
   final String name;
   final Distance distance;
   final List<GeoPoint> geometry;
+
+  /// Elevation in meters aligned with [geometry], when the source reported it.
+  /// Empty when unknown; a `null` entry means that one sample had no altitude.
+  /// Horizontal matching and rendering ignore it — GPX export uses it so a
+  /// saved course keeps the vertical shape it was recorded/imported with.
+  final List<double?> elevations;
   final int attemptCount;
   final Elapsed? personalBest;
 
@@ -110,6 +117,7 @@ class Route {
     String? name,
     Distance? distance,
     List<GeoPoint>? geometry,
+    List<double?>? elevations,
     int? attemptCount,
     Elapsed? personalBest,
     bool? isExample,
@@ -119,6 +127,7 @@ class Route {
         name: name ?? this.name,
         distance: distance ?? this.distance,
         geometry: geometry ?? this.geometry,
+        elevations: elevations ?? this.elevations,
         attemptCount: attemptCount ?? this.attemptCount,
         personalBest: personalBest ?? this.personalBest,
         isExample: isExample ?? this.isExample,
@@ -871,9 +880,11 @@ class TrackAnalytics {
     this.robustElevationLossMeters,
     this.elevationMinMeters,
     this.elevationMaxMeters,
+    this.elevationSamples = const [],
+    this.elevationGainSamples = const [],
+    this.elevationLossSamples = const [],
     this.paceSamples = const [],
     this.smoothedPaceSamples = const [],
-    this.elevationSamples = const [],
     required this.quality,
   });
 
@@ -898,6 +909,10 @@ class TrackAnalytics {
   final List<({double distanceMeters, int paceMsPerKm})> smoothedPaceSamples;
   final int? smoothedBestPaceMsPerKm;
   final List<({double distanceMeters, double elevationMeters})> elevationSamples;
+  final List<({double distanceMeters, double elevationMeters})>
+      elevationGainSamples;
+  final List<({double distanceMeters, double elevationMeters})>
+      elevationLossSamples;
   final TrackAnalyticsQuality quality;
 
   /// Best available best pace: rolling when the engine reported it, legacy
@@ -913,6 +928,36 @@ class TrackAnalytics {
   /// when talking to an older engine or a minimal fake.
   double? get displayElevationLossMeters =>
       robustElevationLossMeters ?? elevationLossMeters;
+
+  /// Cumulative robust gain reached at [distanceMeters], or `null` when the
+  /// engine did not supply a progress series. Distances before the first
+  /// sample read `+0`, so a replay at the start never shows the whole run.
+  double? elevationGainAt(double distanceMeters) =>
+      _elevationAt(elevationGainSamples, distanceMeters);
+
+  /// Cumulative robust loss reached at [distanceMeters], or `null` when the
+  /// engine did not supply a progress series.
+  double? elevationLossAt(double distanceMeters) =>
+      _elevationAt(elevationLossSamples, distanceMeters);
+}
+
+double? _elevationAt(
+  List<({double distanceMeters, double elevationMeters})> samples,
+  double distanceMeters,
+) {
+  if (samples.isEmpty) return null;
+  if (distanceMeters < samples.first.distanceMeters) return 0.0;
+  var low = 0;
+  var high = samples.length - 1;
+  while (low < high) {
+    final mid = (low + high + 1) ~/ 2;
+    if (samples[mid].distanceMeters <= distanceMeters) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return samples[low].elevationMeters;
 }
 
 class TrackAnalyticsQuality {

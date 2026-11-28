@@ -130,6 +130,12 @@ def test_analytics_reports_robust_elevation():
     payload = json.loads(analytics.to_json())
     assert "robust_elevation_gain_m" in payload
     assert "robust_elevation_loss_m" in payload
+    assert analytics.elevation_gain_samples[-1][1] == pytest.approx(
+        analytics.robust_elevation_gain_m
+    )
+    assert analytics.elevation_loss_samples[-1][1] == pytest.approx(
+        analytics.robust_elevation_loss_m
+    )
 
 
 def test_live_recorder_and_replay():

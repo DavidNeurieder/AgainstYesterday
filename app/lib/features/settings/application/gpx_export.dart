@@ -94,7 +94,8 @@ String? buildGpxTracks(List<GpxExportTrack> tracks) {
       switch (track.route) {
         final route? => _trackXml(
             track.name,
-            [for (final p in route.geometry) (p.latitude, p.longitude)],
+            route.geometry,
+            route.elevations,
           ),
         null => _trackXmlWithTime(track.name, track.activity!.track!),
       },
@@ -146,10 +147,16 @@ String? _document(List<String> tracks) {
       '</gpx>';
 }
 
-String _trackXml(String name, List<(double, double)> points) {
+String _trackXml(
+  String name,
+  List<GeoPoint> points, [
+  List<double?> elevations = const [],
+]) {
   final segment = [
-    for (final (lat, lon) in points)
-      '<trkpt lat="$lat" lon="$lon"></trkpt>',
+    for (var i = 0; i < points.length; i++)
+      '<trkpt lat="${points[i].latitude}" lon="${points[i].longitude}">'
+      '${_eleXml(i < elevations.length ? elevations[i] : null)}'
+      '</trkpt>',
   ].join();
   return '<trk><name>${_escape(name)}</name><trkseg>$segment</trkseg></trk>';
 }
@@ -159,12 +166,15 @@ String _trackXmlWithTime(String name, List<TrackPoint> points) {
     for (final point in points)
       '<trkpt lat="${point.position.latitude}" '
       'lon="${point.position.longitude}">'
-      '${point.altitudeMeters == null ? '' : '<ele>${point.altitudeMeters}</ele>'}'
+      '${_eleXml(point.altitudeMeters)}'
       '<time>${point.timestamp.toUtc().toIso8601String()}</time>'
       '</trkpt>',
   ].join();
   return '<trk><name>${_escape(name)}</name><trkseg>$segment</trkseg></trk>';
 }
+
+String _eleXml(double? altitudeMeters) =>
+    altitudeMeters == null ? '' : '<ele>$altitudeMeters</ele>';
 
 String _escape(String value) => value
     .replaceAll('&', '&amp;')

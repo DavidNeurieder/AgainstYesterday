@@ -278,11 +278,37 @@ fn analytics_exposes_robust_elevation_additively() {
         "raw {raw_gain}, robust {robust_gain}"
     );
     assert!(robust_gain > 0.0);
-    assert!(analytics.robust_elevation_loss_m.expect("robust loss") > 0.0);
+    let robust_loss = analytics.robust_elevation_loss_m.expect("robust loss");
+    assert!(robust_loss > 0.0);
+
+    // Replay reads these series by distance; the last sample must land on the
+    // same total the summary panel prints.
+    assert_eq!(analytics.elevation_gain_samples.len(), altitudes.len() - 1);
+    assert_eq!(analytics.elevation_loss_samples.len(), altitudes.len() - 1);
+    let (last_gain_distance, last_gain) = *analytics
+        .elevation_gain_samples
+        .last()
+        .expect("gain samples");
+    let (_, last_loss) = *analytics
+        .elevation_loss_samples
+        .last()
+        .expect("loss samples");
+    assert!(last_gain_distance > 0.0);
+    assert!((last_gain - robust_gain).abs() < 1e-9);
+    assert!((last_loss - robust_loss).abs() < 1e-9);
+    assert!(
+        analytics
+            .elevation_gain_samples
+            .iter()
+            .any(|(distance, gain)| *distance > 0.0 && *gain > 0.0 && *gain < robust_gain),
+        "replay needs a partial gain before the finish"
+    );
 
     let json = analytics.to_json();
     assert!(json.contains("\"robust_elevation_gain_m\":"));
     assert!(json.contains("\"robust_elevation_loss_m\":"));
+    assert!(json.contains("\"elevation_gain_samples\":[{\"distance_m\":"));
+    assert!(json.contains("\"elevation_loss_samples\":[{\"distance_m\":"));
 }
 
 #[test]

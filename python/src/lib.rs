@@ -2327,6 +2327,10 @@ struct PyTrackAnalytics {
     #[pyo3(get)]
     elevation_samples: Vec<(f64, f64)>,
     #[pyo3(get)]
+    elevation_gain_samples: Vec<(f64, f64)>,
+    #[pyo3(get)]
+    elevation_loss_samples: Vec<(f64, f64)>,
+    #[pyo3(get)]
     quality: PyAnalyticsQuality,
     inner_json: String,
 }
@@ -2370,6 +2374,8 @@ impl From<RustTrackAnalytics> for PyTrackAnalytics {
             pace_samples: a.pace_samples,
             smoothed_pace_samples: a.smoothed_pace_samples,
             elevation_samples: a.elevation_samples,
+            elevation_gain_samples: a.elevation_gain_samples,
+            elevation_loss_samples: a.elevation_loss_samples,
             quality: PyAnalyticsQuality::from(a.quality),
             inner_json,
         }

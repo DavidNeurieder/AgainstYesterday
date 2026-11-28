@@ -48,6 +48,7 @@ final exampleRoutesProvider = FutureProvider<List<Route>>((ref) async {
         name: entry['name'] as String,
         distance: Distance.meters(info.lengthMeters),
         geometry: details.points,
+        elevations: details.altitudes,
         isExample: true,
       ),
     ];

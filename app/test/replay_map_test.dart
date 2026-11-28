@@ -124,7 +124,7 @@ void main() {
     expect(scene.followLocked, isTrue);
   });
 
-  testWidgets('replay HUD shows total elevation instead of fix count',
+  testWidgets('replay HUD shows elevation so far, analysis shows the total',
       (tester) async {
     final midpoint = recording.length ~/ 2;
     final elevationTrack = [
@@ -166,10 +166,20 @@ void main() {
     await pumpReplay(tester, replayActivity: elevated, engine: fakeEngine);
 
     expect(find.text('FIXES'), findsNothing);
+    // The replay opens at distance 0: the HUD must not show the summary totals.
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('replay-elevation')),
-        matching: find.text('+${gain!.round()} / -${loss!.round()} m'),
+        matching: find.text('+0 / -0 m'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('replay-analysis')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(
+        'Total elevation +${gain!.round()} / -${loss!.round()} m',
       ),
       findsOneWidget,
     );

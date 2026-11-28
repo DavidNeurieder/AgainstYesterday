@@ -67,6 +67,17 @@ void main() {
       expect(decoded.geometry, FakeEngineService.riverLoop);
     });
 
+    test('route elevations survive a JSON round-trip', () {
+      final route = _route(
+        geometry: const [
+          GeoPoint(latitude: 52.5, longitude: 13.4),
+          GeoPoint(latitude: 52.5005, longitude: 13.4005),
+        ],
+      ).copyWith(elevations: const [100.0, null]);
+      final decoded = parseRouteList(routeListToJson([route])).single;
+      expect(decoded.elevations, [100.0, null]);
+    });
+
     test('activity with a full track survives a JSON round-trip', () {
       final track = [
         TrackPoint(

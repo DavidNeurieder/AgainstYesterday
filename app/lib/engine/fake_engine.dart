@@ -262,6 +262,8 @@ class FakeEngineService implements EngineService {
     }
     final hasAlt = points.any((p) => p.altitudeMeters != null);
     final altitudes = [for (final p in points) p.altitudeMeters];
+    final robustSteps = hasAlt ? _robustElevationSteps(altitudes) : const <double>[];
+    final cumulative = _cumulativeElevationSamples(points, robustSteps);
     return TrackAnalytics(
       distanceMeters: distance,
       elapsedTimeMs: (elapsed * 1000).round(),
@@ -288,12 +290,18 @@ class FakeEngineService implements EngineService {
       smoothedBestPaceMsPerKm: null,
       elevationGainMeters: hasAlt ? gain : null,
       elevationLossMeters: hasAlt ? loss : null,
-      robustElevationGainMeters:
-          hasAlt ? _robustElevationChange(altitudes, gain: true) : null,
-      robustElevationLossMeters:
-          hasAlt ? _robustElevationChange(altitudes, gain: false) : null,
+      robustElevationGainMeters: hasAlt
+          ? robustSteps.fold<double>(
+              0.0, (sum, step) => step > 0 ? sum + step : sum)
+          : null,
+      robustElevationLossMeters: hasAlt
+          ? robustSteps.fold<double>(
+              0.0, (sum, step) => step < 0 ? sum - step : sum)
+          : null,
       elevationMinMeters: minAlt,
       elevationMaxMeters: maxAlt,
+      elevationGainSamples: cumulative.gain,
+      elevationLossSamples: cumulative.loss,
       quality: TrackAnalyticsQuality(
         acceptedSamples: points.length,
         rejectedSamples: 0,
@@ -1589,23 +1597,47 @@ double? _routeTrend(List<Activity> attempts) {
 const _robustElevationWindow = 13;
 const _robustElevationThresholdM = 1.0;
 
-/// Mirrors the Rust engine's median-filtered elevation breakdown so the fake
-/// and real services expose the same additive fields.
-double _robustElevationChange(List<double?> altitudes, {required bool gain}) {
+/// Mirrors the Rust engine's median-filtered elevation steps. The same steps
+/// drive totals and replay progress so both agree at the finish.
+List<double> _robustElevationSteps(List<double?> altitudes) {
   final half = _robustElevationWindow ~/ 2;
-  var total = 0.0;
+  final steps = List<double>.filled(altitudes.length, 0.0);
   for (var i = 1; i < altitudes.length; i++) {
     final previous = _windowMedian(altitudes, i - 1, half);
     final current = _windowMedian(altitudes, i, half);
     if (previous == null || current == null) continue;
     final delta = current - previous;
-    if (gain && delta > _robustElevationThresholdM) {
-      total += delta;
-    } else if (!gain && delta < -_robustElevationThresholdM) {
-      total -= delta;
+    if (delta > _robustElevationThresholdM ||
+        delta < -_robustElevationThresholdM) {
+      steps[i] = delta;
     }
   }
-  return total;
+  return steps;
+}
+
+/// Cumulative gain/loss at every segment end, keyed by recorded distance.
+({List<({double distanceMeters, double elevationMeters})> gain,
+  List<({double distanceMeters, double elevationMeters})> loss})
+    _cumulativeElevationSamples(List<TrackPoint> points, List<double> steps) {
+  const empty = <({double distanceMeters, double elevationMeters})>[];
+  if (steps.isEmpty) return (gain: empty, loss: empty);
+  final gain = <({double distanceMeters, double elevationMeters})>[];
+  final loss = <({double distanceMeters, double elevationMeters})>[];
+  var walked = 0.0;
+  var up = 0.0;
+  var down = 0.0;
+  for (var i = 1; i < points.length; i++) {
+    walked += haversineMeters(points[i - 1].position, points[i].position);
+    final step = steps[i];
+    if (step > 0) {
+      up += step;
+    } else if (step < 0) {
+      down -= step;
+    }
+    gain.add((distanceMeters: walked, elevationMeters: up));
+    loss.add((distanceMeters: walked, elevationMeters: down));
+  }
+  return (gain: gain, loss: loss);
 }
 
 double? _windowMedian(List<double?> altitudes, int center, int half) {

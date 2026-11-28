@@ -268,14 +268,15 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
     );
   }
 
-  /// Compact total ascent/descent for the HUD. The engine prefers its robust
-  /// estimate, so GPS altitude jitter does not inflate the readout.
-  String _elevationLabel(TrackAnalytics? analytics) {
+  /// Live ascent/descent reached at [snap]'s distance, not the whole track's
+  /// totals. The engine's robust cumulative series keeps jitter out and lands
+  /// on the summary value at the finish.
+  String _elevationLabel(TrackAnalytics? analytics, ReplaySnapshot snap) {
     // The native engine historically serialized zero totals for tracks with
     // no altitude samples. Treat that as unavailable, not as flat terrain.
     if (analytics?.quality.hasElevationData != true) return '—';
-    final gain = analytics?.displayElevationGainMeters;
-    final loss = analytics?.displayElevationLossMeters;
+    final gain = analytics?.elevationGainAt(snap.distanceMeters);
+    final loss = analytics?.elevationLossAt(snap.distanceMeters);
     if (gain == null && loss == null) return '—';
     return '+${(gain ?? 0).round()} / -${(loss ?? 0).round()} m';
   }
@@ -437,7 +438,7 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
                     child: HudMetric(
                       key: const ValueKey('replay-elevation'),
                       label: 'ELEV',
-                      value: _elevationLabel(_analytics),
+                      value: _elevationLabel(_analytics, snap),
                     ),
                   ),
                 ],
@@ -456,23 +457,27 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen>
               onSpeed: _setSpeed,
             ),
             if (_showAnalysis)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Analysis: ${snap.elapsedSeconds.toStringAsFixed(1)} s / '
-                      '${snap.distanceMeters.toStringAsFixed(1)} m',
-                      style: Theme.of(context).textTheme.bodySmall,
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Analysis: ${snap.elapsedSeconds.toStringAsFixed(1)} s / '
+                          '${snap.distanceMeters.toStringAsFixed(1)} m',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        if (_activityTrack != null && _activityTrack!.isNotEmpty)
+                          ReplayAnalysisPanel(
+                            track: _activityTrack!,
+                            analytics: _analytics,
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: AppSpacing.sm),
-                    if (_activityTrack != null && _activityTrack!.isNotEmpty)
-                      ReplayAnalysisPanel(
-                        track: _activityTrack!,
-                        analytics: _analytics,
-                      ),
-                  ],
+                  ),
                 ),
               ),
           ],
@@ -665,7 +670,7 @@ class ReplayAnalysisPanel extends StatelessWidget {
         ),
         if (a.quality.hasElevationData && a.displayElevationGainMeters != null)
           Text(
-            'Elev +${a.displayElevationGainMeters!.toStringAsFixed(0)} / '
+            'Total elevation +${a.displayElevationGainMeters!.toStringAsFixed(0)} / '
             '-${a.displayElevationLossMeters?.toStringAsFixed(0) ?? '0'} m',
             style: textTheme.bodySmall?.copyWith(
               color: AppColors.textSecondary,

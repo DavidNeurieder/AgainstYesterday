@@ -153,6 +153,7 @@ class _RouteRecordSaveScreenState extends ConsumerState<RouteRecordSaveScreen> {
       name: _name.text.trim(),
       distance: state.distance,
       geometry: [for (final point in track) point.position],
+      elevations: [for (final point in track) point.altitudeMeters],
       attemptCount: 1,
       personalBest: state.elapsed,
     );

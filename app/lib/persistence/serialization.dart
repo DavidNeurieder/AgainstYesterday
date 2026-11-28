@@ -18,6 +18,40 @@ Map<String, Object?> _geoJson(GeoPoint p) => {
   'lon': p.longitude,
 };
 
+Map<String, Object?> _routeJson(Route r) => {
+  'id': r.id,
+  'name': r.name,
+  'distance_m': r.distance.meters,
+  'geometry': [for (final p in r.geometry) _geoJson(p)],
+  if (r.elevations.isNotEmpty)
+    'elevations': [for (final elevation in r.elevations) elevation],
+  'attempt_count': r.attemptCount,
+  'pb_s': ?r.personalBest?.seconds,
+  if (r.isExample) 'example': true,
+};
+
+Route _routeFrom(Map<String, Object?> json) {
+  final rawElevations = json['elevations'] as List<dynamic>?;
+  return Route(
+    id: json['id']! as String,
+    name: json['name']! as String,
+    distance: Distance.meters((json['distance_m']! as num).toDouble()),
+    geometry: [
+      for (final point in json['geometry']! as List)
+        _geoFrom(point as Map<String, Object?>),
+    ],
+    elevations: [
+      for (final elevation in rawElevations ?? const <dynamic>[])
+        (elevation as num?)?.toDouble(),
+    ],
+    attemptCount: json['attempt_count']! as int,
+    personalBest: json['pb_s'] == null
+        ? null
+        : Elapsed.seconds((json['pb_s']! as num).toDouble()),
+    isExample: (json['example'] as bool?) ?? false,
+  );
+}
+
 GeoPoint _geoFrom(Map<String, Object?> json) => GeoPoint(
   latitude: (json['lat']! as num).toDouble(),
   longitude: (json['lon']! as num).toDouble(),
@@ -63,31 +97,6 @@ GpsFix _fixFrom(Map<String, Object?> json) => GpsFix(
   altitudeMeters: (json['altitude_m'] as num?)?.toDouble(),
   speedMetersPerSecond: (json['speed_mps'] as num?)?.toDouble(),
   bearingDegrees: (json['bearing_deg'] as num?)?.toDouble(),
-);
-
-Map<String, Object?> _routeJson(Route r) => {
-  'id': r.id,
-  'name': r.name,
-  'distance_m': r.distance.meters,
-  'geometry': [for (final p in r.geometry) _geoJson(p)],
-  'attempt_count': r.attemptCount,
-  'pb_s': ?r.personalBest?.seconds,
-  if (r.isExample) 'example': true,
-};
-
-Route _routeFrom(Map<String, Object?> json) => Route(
-  id: json['id']! as String,
-  name: json['name']! as String,
-  distance: Distance.meters((json['distance_m']! as num).toDouble()),
-  geometry: [
-    for (final point in json['geometry']! as List)
-      _geoFrom(point as Map<String, Object?>),
-  ],
-  attemptCount: json['attempt_count']! as int,
-  personalBest: json['pb_s'] == null
-      ? null
-      : Elapsed.seconds((json['pb_s']! as num).toDouble()),
-  isExample: (json['example'] as bool?) ?? false,
 );
 
 Map<String, Object?> _activityJson(Activity a) {

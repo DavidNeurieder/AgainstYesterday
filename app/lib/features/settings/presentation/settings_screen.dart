@@ -478,6 +478,7 @@ class SettingsScreen extends ConsumerWidget {
           name: name,
           distance: distance,
           geometry: geometry,
+          elevations: details.altitudes,
           attemptCount: 1,
           personalBest: elapsed,
         );

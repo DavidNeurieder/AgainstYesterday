@@ -18,6 +18,9 @@ use crate::track::{
 };
 use crate::units::Timestamp;
 
+/// One numeric series keyed by cumulative distance in meters.
+type DistanceSeries = Vec<(f64, f64)>;
+
 /// Quality summary for a track's GPS observations.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnalyticsQuality {
@@ -87,6 +90,13 @@ pub struct TrackAnalytics {
     pub smoothed_best_pace_ms_per_km: Option<u64>,
     /// Elevation samples (distance, elevation).
     pub elevation_samples: Vec<(f64, f64)>,
+    /// Cumulative robust gain (distance, meters) at each segment end. The last
+    /// value equals `robust_elevation_gain_m`; replay reads it at its own
+    /// distance so the HUD shows gain so far, not the whole track.
+    pub elevation_gain_samples: Vec<(f64, f64)>,
+    /// Cumulative robust loss (distance, meters) at each segment end. The last
+    /// value equals `robust_elevation_loss_m`.
+    pub elevation_loss_samples: Vec<(f64, f64)>,
     /// GPS quality summary.
     pub quality: AnalyticsQuality,
 }
@@ -137,8 +147,23 @@ impl TrackAnalytics {
         let has_altitude = track.points().iter().any(|p| p.altitude().is_some());
         let elevation_gain = has_altitude.then(|| track.elevation_gain());
         let elevation_loss = has_altitude.then(|| track.elevation_loss());
-        let robust_elevation_gain = has_altitude.then(|| elevation::gain(track));
-        let robust_elevation_loss = has_altitude.then(|| elevation::loss(track));
+        // One filtered step stream feeds both the totals and the cumulative
+        // samples, so a replay at the finish agrees with the summary panel.
+        let steps = has_altitude.then(|| elevation::filtered_steps(track));
+        let robust_elevation_gain = steps
+            .as_ref()
+            .map(|steps| steps.iter().filter(|step| **step > 0.0).sum::<f64>());
+        let robust_elevation_loss = steps.as_ref().map(|steps| {
+            steps
+                .iter()
+                .filter(|step| **step < 0.0)
+                .map(|step| -step)
+                .sum::<f64>()
+        });
+        let (elevation_gain_samples, elevation_loss_samples) = steps
+            .as_ref()
+            .map(|steps| cumulative_elevation_samples(track, steps))
+            .unwrap_or_default();
         let (elev_min, elev_max) = elevation_range(track);
 
         let pace_samples = pace_samples(track, 100.0);
@@ -190,6 +215,8 @@ impl TrackAnalytics {
             smoothed_pace_samples,
             smoothed_best_pace_ms_per_km: smoothed_best_pace,
             elevation_samples,
+            elevation_gain_samples,
+            elevation_loss_samples,
             quality,
         }
     }
@@ -216,8 +243,20 @@ impl TrackAnalytics {
             .map(|(d, e)| format!(r#"{{"distance_m":{d},"elevation_m":{e}}}"#))
             .collect::<Vec<_>>()
             .join(",");
+        let elev_gain = self
+            .elevation_gain_samples
+            .iter()
+            .map(|(d, e)| format!(r#"{{"distance_m":{d},"gain_m":{e}}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let elev_loss = self
+            .elevation_loss_samples
+            .iter()
+            .map(|(d, e)| format!(r#"{{"distance_m":{d},"loss_m":{e}}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
         format!(
-            r#"{{"distance_m":{d},"elapsed_time_ms":{et},"moving_time_ms":{mt},"paused_time_ms":{pt},"stopped_time_ms":{st},"average_pace_ms_per_km":{ap},"average_speed_mps":{as},"moving_speed_mps":{ms},"max_speed_mps":{mx},"best_pace_ms_per_km":{bp},"rolling_best_pace_ms_per_km":{rbp},"smoothed_best_pace_ms_per_km":{sbp},"elevation_gain_m":{eg},"elevation_loss_m":{el},"robust_elevation_gain_m":{reg},"robust_elevation_loss_m":{rel},"elevation_min_m":{emin},"elevation_max_m":{emax},"pace_samples":[{pace}],"smoothed_pace_samples":[{smoothed_pace}],"elevation_samples":[{elev}],"quality":{{"accepted_samples":{asmp},"rejected_samples":{rs},"coverage_ratio":{cr},"gps_gap_count":{gg},"has_sufficient_distance":{hsd},"has_elevation_data":{hed}}}}}"#,
+            r#"{{"distance_m":{d},"elapsed_time_ms":{et},"moving_time_ms":{mt},"paused_time_ms":{pt},"stopped_time_ms":{st},"average_pace_ms_per_km":{ap},"average_speed_mps":{as},"moving_speed_mps":{ms},"max_speed_mps":{mx},"best_pace_ms_per_km":{bp},"rolling_best_pace_ms_per_km":{rbp},"smoothed_best_pace_ms_per_km":{sbp},"elevation_gain_m":{eg},"elevation_loss_m":{el},"robust_elevation_gain_m":{reg},"robust_elevation_loss_m":{rel},"elevation_min_m":{emin},"elevation_max_m":{emax},"pace_samples":[{pace}],"smoothed_pace_samples":[{smoothed_pace}],"elevation_samples":[{elev}],"elevation_gain_samples":[{elev_gain}],"elevation_loss_samples":[{elev_loss}],"quality":{{"accepted_samples":{asmp},"rejected_samples":{rs},"coverage_ratio":{cr},"gps_gap_count":{gg},"has_sufficient_distance":{hsd},"has_elevation_data":{hed}}}}}"#,
             d = self.distance_m,
             et = self.elapsed_time_ms,
             mt = self.moving_time_ms,
@@ -239,6 +278,8 @@ impl TrackAnalytics {
             pace = pace,
             smoothed_pace = smoothed_pace,
             elev = elev,
+            elev_gain = elev_gain,
+            elev_loss = elev_loss,
             asmp = self.quality.accepted_samples,
             rs = self.quality.rejected_samples,
             cr = self.quality.coverage_ratio,
@@ -323,6 +364,27 @@ fn elevation_samples(track: &Track) -> Vec<(f64, f64)> {
         }
     }
     out
+}
+
+/// Cumulative robust gain/loss at every segment end. `steps[i]` is the
+/// filtered altitude change at point `i`, so its first entry (index 0) is zero.
+fn cumulative_elevation_samples(track: &Track, steps: &[f64]) -> (DistanceSeries, DistanceSeries) {
+    let mut gains = Vec::with_capacity(steps.len().saturating_sub(1));
+    let mut losses = Vec::with_capacity(steps.len().saturating_sub(1));
+    let mut walked = 0.0;
+    let mut gain = 0.0;
+    let mut loss = 0.0;
+    for (index, pair) in track.points().windows(2).enumerate() {
+        walked += distance(pair[0].coordinate(), pair[1].coordinate()).meters();
+        match steps.get(index + 1).copied().unwrap_or(0.0) {
+            step if step > 0.0 => gain += step,
+            step if step < 0.0 => loss += -step,
+            _ => {}
+        }
+        gains.push((walked, gain));
+        losses.push((walked, loss));
+    }
+    (gains, losses)
 }
 
 fn smoothed_pace_samples(track: &Track, window: usize) -> Vec<(f64, u64)> {

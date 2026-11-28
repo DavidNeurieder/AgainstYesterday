@@ -110,5 +110,52 @@ void main() {
       );
       expect(analytics().displayBestPaceMsPerKm, isNull);
     });
+
+    test('cumulative elevation samples answer replay distance lookups', () {
+      const quality = TrackAnalyticsQuality(
+        acceptedSamples: 4,
+        rejectedSamples: 0,
+        coverageRatio: 1,
+        gpsGapCount: 0,
+        hasSufficientDistance: true,
+        hasElevationData: true,
+      );
+      final analytics = TrackAnalytics(
+        distanceMeters: 200,
+        elapsedTimeMs: 200000,
+        movingTimeMs: 200000,
+        pausedTimeMs: 0,
+        stoppedTimeMs: 0,
+        robustElevationGainMeters: 8,
+        robustElevationLossMeters: 2,
+        elevationGainSamples: const [
+          (distanceMeters: 100, elevationMeters: 5),
+          (distanceMeters: 200, elevationMeters: 8),
+        ],
+        elevationLossSamples: const [
+          (distanceMeters: 100, elevationMeters: 0),
+          (distanceMeters: 200, elevationMeters: 2),
+        ],
+        quality: quality,
+      );
+
+      expect(analytics.elevationGainAt(0), 0);
+      expect(analytics.elevationGainAt(100), 5);
+      expect(analytics.elevationGainAt(150), 5);
+      expect(analytics.elevationGainAt(250), 8);
+      expect(analytics.elevationLossAt(150), 0);
+      expect(analytics.elevationLossAt(250), 2);
+
+      final withoutSamples = TrackAnalytics(
+        distanceMeters: 200,
+        elapsedTimeMs: 200000,
+        movingTimeMs: 200000,
+        pausedTimeMs: 0,
+        stoppedTimeMs: 0,
+        quality: quality,
+      );
+      expect(withoutSamples.elevationGainAt(100), isNull);
+      expect(withoutSamples.elevationLossAt(100), isNull);
+    });
   });
 }

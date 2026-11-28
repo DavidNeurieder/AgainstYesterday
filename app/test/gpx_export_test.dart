@@ -49,6 +49,16 @@ void main() {
       expect(gpx, contains('<trkpt lat="52.5" lon="13.4"></trkpt>'));
     });
 
+    test('writes route elevations aligned with the geometry', () {
+      final elevated = route.copyWith(elevations: const [42.5, null]);
+      final gpx = buildGpx([elevated], const [])!;
+      expect(
+        gpx,
+        contains('<trkpt lat="52.5" lon="13.4"><ele>42.5</ele></trkpt>'),
+      );
+      expect(gpx, contains('<trkpt lat="52.5005" lon="13.4005"></trkpt>'));
+    });
+
     test('emits one <trk> per recorded activity track', () {
       final track = [
         TrackPoint(
