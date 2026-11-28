@@ -828,6 +828,8 @@ class _W {
     return this;
   }
 
+  /// Per point: f64 lat, f64 lon, u8 hasAlt, [f64 altitude], i64 unix-ms.
+  /// Keep this order in sync with `read_points` in the Rust C ABI.
   _W points(List<TrackPoint> points) {
     u32(points.length);
     for (final p in points) {

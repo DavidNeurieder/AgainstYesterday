@@ -387,10 +387,14 @@ fn read_points(rd: &mut Rd<'_>) -> Result<Vec<TrackPoint>, String> {
         let lon = rd.f64()?;
         let has_alt = rd.u8()?;
         let coord = Coordinate::new(lat, lon).map_err(|e| format!("point {i}: {e}"))?;
+        // The wire order is altitude then timestamp, matching Dart's writer.
+        // Reading the timestamp first silently swapped the two fields for any
+        // track carrying elevation, so analytics failed and replay showed no
+        // up/down totals for real GPS recordings.
+        let altitude = if has_alt != 0 { Some(rd.f64()?) } else { None };
         let timestamp = Timestamp::from_unix_ms(rd.i64()?);
         let mut point = TrackPoint::new(timestamp, coord);
-        if has_alt != 0 {
-            let altitude = rd.f64()?;
+        if let Some(altitude) = altitude {
             point = point
                 .with_altitude(altitude)
                 .map_err(|e| format!("point {i}: {e}"))?;
@@ -2002,6 +2006,37 @@ mod tests {
             process_track,
         );
         assert_eq!(status, ST_ERROR);
+    }
+
+    #[test]
+    fn read_points_accepts_dart_altitude_before_timestamp() {
+        // Dart writes lat, lon, has_alt, [altitude], unix-ms — the order the
+        // protocol comment promises. Reading the timestamp first swaps the two
+        // fields: altitudes become timestamps, tracks fail validation, and the
+        // app silently loses elevation for real GPS recordings.
+        let ms = 1_700_000_000_000_i64;
+        let mut input = Wr::default();
+        input.u32(2);
+        input.f64(52.5);
+        input.f64(13.4);
+        input.u8(1);
+        input.f64(120.0);
+        input.i64(ms);
+        input.f64(52.501);
+        input.f64(13.4);
+        input.u8(1);
+        input.f64(130.0);
+        input.i64(ms + 10_000);
+
+        let mut rd = Rd::new(&input.data);
+        let points = read_points(&mut rd).expect("points decode");
+        rd.done("points").expect("no trailing bytes");
+
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].timestamp().unix_ms(), ms);
+        assert_eq!(points[1].timestamp().unix_ms(), ms + 10_000);
+        assert_eq!(points[0].altitude(), Some(120.0));
+        assert_eq!(points[1].altitude(), Some(130.0));
     }
 
     #[test]
