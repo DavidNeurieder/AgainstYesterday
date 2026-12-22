@@ -37,7 +37,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   ffi: ^2.1.0
   clock: ^1.1.1
-  file_picker: ^10.3.2
+  # >= 11.0.2 fixes CVE-2026-38093 (Android path traversal in the cached-file
+  # name from a malicious ContentProvider).
+  file_picker: ^11.0.2
   flutter_map: ^8.3.2
   flutter_riverpod: ^3.3.2
   go_router: ^17.5.0

@@ -149,6 +149,32 @@ fn missing_file_is_an_io_error() {
 }
 
 #[test]
+fn predefined_and_character_references_are_resolved() {
+    let doc = br#"<?xml version="1.0"?>
+        <gpx><trk><trkseg>
+        <trkpt lat="52.0" lon="13.4"><ele>&#51;5.5</ele><time>2024-01-01T00:00:00Z</time></trkpt>
+        <trkpt lat="52.001" lon="13.4"><time>2024-01-01T00:00:10Z</time></trkpt>
+        </trkseg></trk></gpx>"#;
+    let track = parse_gpx(doc).unwrap();
+    assert_eq!(track.points()[0].altitude(), Some(35.5));
+}
+
+#[test]
+fn custom_entities_are_not_expanded() {
+    // A DTD-declared entity must never be substituted: ignoring it keeps
+    // entity-expansion attacks out of the parser. The empty <ele> is then
+    // rejected as an invalid value.
+    let doc = br#"<?xml version="1.0"?>
+        <!DOCTYPE gpx [<!ENTITY boom "boom">]>
+        <gpx><trk><trkseg>
+        <trkpt lat="52.0" lon="13.4"><ele>&boom;</ele><time>2024-01-01T00:00:00Z</time></trkpt>
+        <trkpt lat="52.001" lon="13.4"><time>2024-01-01T00:00:10Z</time></trkpt>
+        </trkseg></trk></gpx>"#;
+    let err = parse_gpx(doc).unwrap_err();
+    assert!(matches!(err, GpxError::InvalidValue { .. }));
+}
+
+#[test]
 fn timestamps_with_timezone_offsets_are_absolutized() {
     let doc = br#"<?xml version="1.0"?>
         <gpx><trk><trkseg>

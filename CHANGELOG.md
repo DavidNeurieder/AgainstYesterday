@@ -7,6 +7,30 @@ documented here, grouped by the implementation milestones in
 
 ---
 
+## [Unreleased]
+
+### Security
+
+- Android Auto Backup is disabled (`android:allowBackup="false"`) and the
+  documents directory is excluded from iCloud/iTunes backup on iOS, so routes,
+  recorded runs and settings cannot leave the device through cloud backup.
+- `file_picker` is upgraded to 11.0.3, fixing CVE-2026-38093 (Android path
+  traversal when caching a file picked from a malicious content provider).
+- GPX import is capped at 20 MiB, parses on a background isolate, and scans
+  linearly: a crafted file can no longer freeze the UI.
+- `quick-xml` is upgraded to 0.41 (RUSTSEC-2026-0194/-0195) with XML references
+  resolved only for predefined and numeric entities (DTD entities are never
+  expanded), `pyo3` to 0.30.1 (RUSTSEC-2025-0020/-2026-0177), and `rustix` past
+  RUSTSEC-2026-0486.
+
+### Fixed
+
+- The Privacy dialog and the project page no longer claim the app never uses
+  the network: map imagery is fetched from OpenStreetMap/OpenFreeMap (or the
+  configured tile server), and that traffic is disclosed.
+- "Delete all data" also removes saved offline regions and the cached map
+  tiles instead of leaving them on disk.
+
 ## [0.2.0] - 2026-11-17
 
 ### Changed

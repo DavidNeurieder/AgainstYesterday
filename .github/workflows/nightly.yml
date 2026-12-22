@@ -14,6 +14,9 @@ name: nightly
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   android:
     name: android nightly (API ${{ matrix.api-level }}, ${{ matrix.suite }})

@@ -23,6 +23,14 @@ set -euo pipefail
 FLUTTER_BIN="${1:-${FLUTTER_BIN:-flutter}}"
 ABI="${ABI:-arm64-v8a}"
 CANONICAL_ROOT="${REPRO_BUILD_ROOT:-/tmp/against-yesterday-repro-build}"
+# This directory is deleted below. Never let a mis-set REPRO_BUILD_ROOT point
+# at something that matters.
+case "${CANONICAL_ROOT%/}" in
+  ""|"/"|"/home"|"/tmp"|"/usr"|"/var"|"/etc"|"${HOME:-}")
+    echo "error: refusing to use '${CANONICAL_ROOT}' as the reproducible build root" >&2
+    exit 2
+    ;;
+esac
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CANONICAL_APP="${CANONICAL_ROOT}/app"
 APK_REL="app/build/app/outputs/flutter-apk/app-release.apk"

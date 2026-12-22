@@ -38,10 +38,10 @@ use gps_engine::{
 /// get a plain `ValueError` fallback if the Python package is unavailable.
 fn python_error(name: &'static str, message: impl Into<String>) -> PyErr {
     let message = message.into();
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         let resolved = (|| -> PyResult<PyErr> {
             let module = py.import("against_yesterday.errors")?;
-            let class = module.getattr(name)?.downcast::<PyType>()?.clone();
+            let class = module.getattr(name)?.cast::<PyType>()?.clone();
             Ok(PyErr::from_type(class, message.clone()))
         })();
         resolved.unwrap_or_else(|_| PyValueError::new_err(message.clone()))
@@ -137,8 +137,8 @@ fn ensure(condition: bool, message: impl Into<String>) -> PyResult<()> {
 
 /// A property value that is still callable, preserving the pre-property
 /// method-call form for one release.
-fn callable_float(value: f64) -> PyObject {
-    Python::with_gil(|py| {
+fn callable_float(value: f64) -> Py<PyAny> {
+    Python::attach(|py| {
         py.import("against_yesterday._compat")
             .and_then(|module| module.getattr("CallableFloat"))
             .and_then(|class| class.call1((value,)))
@@ -148,8 +148,8 @@ fn callable_float(value: f64) -> PyObject {
 }
 
 /// Same compatibility shim as `callable_float` for string-valued accessors.
-fn callable_str(value: &str) -> PyObject {
-    Python::with_gil(|py| {
+fn callable_str(value: &str) -> Py<PyAny> {
+    Python::attach(|py| {
         py.import("against_yesterday._compat")
             .and_then(|module| module.getattr("CallableStr"))
             .and_then(|class| class.call1((value,)))
@@ -165,8 +165,8 @@ fn enum_value(
     class_name: &'static str,
     member_name: &'static str,
     fallback_value: &'static str,
-) -> PyObject {
-    Python::with_gil(|py| {
+) -> Py<PyAny> {
+    Python::attach(|py| {
         py.import("against_yesterday.enums")
             .and_then(|module| module.getattr(class_name))
             .and_then(|class| class.getattr(member_name))
@@ -181,7 +181,7 @@ fn parse_coordinate(latitude: f64, longitude: f64) -> PyResult<Coordinate> {
     Coordinate::new(latitude, longitude).map_err(geo_err)
 }
 
-#[pyclass(name = "TrackPoint", module = "against_yesterday")]
+#[pyclass(name = "TrackPoint", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyTrackPoint {
     #[pyo3(get)]
@@ -310,7 +310,7 @@ impl PyTrackPointIterator {
     }
 }
 
-#[pyclass(name = "MovingConfig", module = "against_yesterday")]
+#[pyclass(name = "MovingConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyMovingConfig {
     #[pyo3(get)]
@@ -347,7 +347,7 @@ impl From<&PyMovingConfig> for RustMovingConfig {
     }
 }
 
-#[pyclass(name = "FilterConfig", module = "against_yesterday")]
+#[pyclass(name = "FilterConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyFilterConfig {
     #[pyo3(get)]
@@ -408,7 +408,7 @@ impl From<&PyFilterConfig> for RustFilterConfig {
     }
 }
 
-#[pyclass(name = "SimplifyConfig", module = "against_yesterday")]
+#[pyclass(name = "SimplifyConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PySimplifyConfig {
     #[pyo3(get)]
@@ -691,7 +691,7 @@ impl PyRoute {
     }
 }
 
-#[pyclass(name = "Track", module = "against_yesterday")]
+#[pyclass(name = "Track", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyTrack {
     inner: RustTrack,
@@ -821,7 +821,7 @@ impl PyTrack {
             .map(RustFilterConfig::from)
             .unwrap_or_default();
         let track = self.inner.clone();
-        let (track, report) = py.allow_threads(move || track.filter(&cfg));
+        let (track, report) = py.detach(move || track.filter(&cfg));
         (PyTrack { inner: track }, PyProcessingReport::from(report))
     }
 
@@ -838,7 +838,7 @@ impl PyTrack {
         };
         let cfg = RustSimplifyConfig::from(&cfg);
         let track = self.inner.clone();
-        let track = py.allow_threads(move || track.simplify(&cfg));
+        let track = py.detach(move || track.simplify(&cfg));
         Ok(PyTrack { inner: track })
     }
 
@@ -847,7 +847,7 @@ impl PyTrack {
         let interval_m = positive("interval_m", interval_m)?;
         let track = self.inner.clone();
         let result =
-            py.allow_threads(move || track.resample_by_distance(Distance::from_meters(interval_m)));
+            py.detach(move || track.resample_by_distance(Distance::from_meters(interval_m)));
         Ok(PyTrack {
             inner: result.map_err(track_err)?,
         })
@@ -866,7 +866,7 @@ impl PyTrack {
             .map(RustMovingConfig::from)
             .unwrap_or_default();
         let track = self.inner.clone();
-        let analytics = py.allow_threads(move || RustTrackAnalytics::from_track(&track, &cfg));
+        let analytics = py.detach(move || RustTrackAnalytics::from_track(&track, &cfg));
         PyTrackAnalytics::from(analytics)
     }
 
@@ -899,7 +899,7 @@ impl PyTrack {
     }
 }
 
-#[pyclass(name = "AttemptSample", module = "against_yesterday")]
+#[pyclass(name = "AttemptSample", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyAttemptSample {
     #[pyo3(get)]
@@ -967,7 +967,7 @@ impl PyAttemptSampleIterator {
     }
 }
 
-#[pyclass(name = "AttemptMovingConfig", module = "against_yesterday")]
+#[pyclass(name = "AttemptMovingConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyAttemptMovingConfig {
     #[pyo3(get)]
@@ -1104,7 +1104,7 @@ impl PyAttempt {
     }
 }
 
-#[pyclass(name = "ComparisonConfig", module = "against_yesterday")]
+#[pyclass(name = "ComparisonConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyComparisonConfig {
     #[pyo3(get)]
@@ -1190,7 +1190,7 @@ fn compare_performances(
         .unwrap_or_default();
     let reference = reference.inner.clone();
     let current = current.inner.clone();
-    let cmp = py.allow_threads(move || compare_performances_impl(&reference, &current, &cfg));
+    let cmp = py.detach(move || compare_performances_impl(&reference, &current, &cfg));
     PyPerformanceComparison {
         total_time_difference_s: cmp.total_time_difference.as_secs(),
         distance_difference_m: cmp.distance_difference.meters(),
@@ -1323,7 +1323,7 @@ impl PyGhost {
     }
 }
 
-#[pyclass(name = "GpsFix", module = "against_yesterday")]
+#[pyclass(name = "GpsFix", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyGpsFix {
     inner: RustGpsFix,
@@ -1402,7 +1402,7 @@ impl PyGpsFix {
     }
 }
 
-#[pyclass(name = "LiveConfig", module = "against_yesterday")]
+#[pyclass(name = "LiveConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyLiveConfig {
     #[pyo3(get)]
@@ -1496,7 +1496,7 @@ struct PyLiveSnapshot {
     #[pyo3(get)]
     longitude: Option<f64>,
     #[pyo3(get)]
-    match_status: PyObject,
+    match_status: Py<PyAny>,
     #[pyo3(get)]
     match_confidence: f64,
 }
@@ -1564,7 +1564,7 @@ impl PyLiveGhost {
     }
 
     #[getter]
-    fn elapsed_time_s(&self) -> PyObject {
+    fn elapsed_time_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed_time().as_secs())
     }
 
@@ -1665,22 +1665,22 @@ impl PyLiveRecorder {
     }
 
     #[getter]
-    fn distance_m(&self) -> PyObject {
+    fn distance_m(&self) -> Py<PyAny> {
         callable_float(self.inner.distance().meters())
     }
 
     #[getter]
-    fn moving_s(&self) -> PyObject {
+    fn moving_s(&self) -> Py<PyAny> {
         callable_float(self.inner.moving().as_secs())
     }
 
     #[getter]
-    fn pace_mps(&self) -> PyObject {
+    fn pace_mps(&self) -> Py<PyAny> {
         callable_float(self.inner.pace().mps())
     }
 
     #[getter]
-    fn loop_length_m(&self) -> PyObject {
+    fn loop_length_m(&self) -> Py<PyAny> {
         callable_float(self.inner.loop_length().meters())
     }
 
@@ -1693,7 +1693,7 @@ impl PyLiveRecorder {
     }
 
     #[getter]
-    fn elapsed_for_gap_s(&self) -> PyObject {
+    fn elapsed_for_gap_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed_for_gap().as_secs())
     }
 
@@ -1714,7 +1714,7 @@ struct PyReplaySnapshot {
     #[pyo3(get)]
     total_s: f64,
     #[pyo3(get)]
-    state: PyObject,
+    state: Py<PyAny>,
     #[pyo3(get)]
     speed: f64,
     #[pyo3(get)]
@@ -1740,7 +1740,7 @@ struct PyReplaySnapshot {
     #[pyo3(get)]
     off_route_m: Option<f64>,
     #[pyo3(get)]
-    match_status: PyObject,
+    match_status: Py<PyAny>,
     #[pyo3(get)]
     match_confidence: f64,
     #[pyo3(get)]
@@ -1820,17 +1820,17 @@ impl PyReplaySession {
     }
 
     #[getter]
-    fn duration_s(&self) -> PyObject {
+    fn duration_s(&self) -> Py<PyAny> {
         callable_float(self.inner.duration().as_secs())
     }
 
     #[getter]
-    fn elapsed_s(&self) -> PyObject {
+    fn elapsed_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed().as_secs())
     }
 
     #[getter]
-    fn state(&self) -> PyObject {
+    fn state(&self) -> Py<PyAny> {
         let (member, value) = match self.inner.state() {
             RustReplayState::Playing => ("PLAYING", "playing"),
             RustReplayState::Paused => ("PAUSED", "paused"),
@@ -1873,7 +1873,7 @@ impl PyReplaySession {
     }
 }
 
-#[pyclass(name = "MatchConfig", module = "against_yesterday")]
+#[pyclass(name = "MatchConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyMatchConfig {
     #[pyo3(get)]
@@ -2016,7 +2016,7 @@ fn compare_tracks(
         .unwrap_or_default();
     let a = a.inner.clone();
     let b = b.inner.clone();
-    let score = py.allow_threads(move || gps_engine::compare_with(&a, &b, &cfg));
+    let score = py.detach(move || gps_engine::compare_with(&a, &b, &cfg));
     PyMatchScore::from(score)
 }
 
@@ -2034,11 +2034,11 @@ fn compare_tracks_either_direction(
         .unwrap_or_default();
     let a = a.inner.clone();
     let b = b.inner.clone();
-    py.allow_threads(move || compare_either_direction(&a, &b, &cfg))
+    py.detach(move || compare_either_direction(&a, &b, &cfg))
         .map(PyMatchScore::from)
 }
 
-#[pyclass(name = "CanonicalizeConfig", module = "against_yesterday")]
+#[pyclass(name = "CanonicalizeConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyCanonicalizeConfig {
     #[pyo3(get)]
@@ -2087,7 +2087,7 @@ fn canonicalize_route(
         .as_ref()
         .map(RustCanonicalizeConfig::from)
         .unwrap_or_default();
-    let result = py.allow_threads(move || canonicalize_impl(&rust_tracks, &cfg));
+    let result = py.detach(move || canonicalize_impl(&rust_tracks, &cfg));
     Ok(PyRoute {
         inner: result.map_err(canonical_err)?,
     })

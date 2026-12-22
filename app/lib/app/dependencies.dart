@@ -50,6 +50,11 @@ final engineServiceProvider = Provider<EngineService>((_) {
   final libraryPath = const String.fromEnvironment('GPS_ENGINE_LIB');
   final candidates = libraryPath.isNotEmpty
       ? [libraryPath]
+      // Android resolves the bare name through the APK's native library
+      // namespace. Never search the working directory there: on a shipped
+      // device that is an untrusted path.
+      : Platform.isAndroid
+      ? <String>['libgps_engine.so']
       : <String>[
           '../target/release/libgps_engine.so',
           'target/release/libgps_engine.so',

@@ -11,7 +11,7 @@ repository.workspace = true
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-quick-xml = { version = "0.37", default-features = false, features = ["encoding"] }
+quick-xml = { version = "0.41", default-features = false, features = ["encoding"] }
 thiserror = "2"
 
 [dev-dependencies]

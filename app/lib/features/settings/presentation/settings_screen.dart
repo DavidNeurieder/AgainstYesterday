@@ -25,6 +25,8 @@ import '../../../core/ui/app_sections.dart';
 import '../../../engine/models.dart' as engine;
 import '../../../persistence/persistence.dart';
 import '../../map/map_settings_section.dart';
+import '../../map/offline_region_downloader.dart';
+import '../../map/offline_region_repository.dart';
 import '../../routes/application/example_routes.dart';
 import '../application/gpx_export.dart';
 import '../application/gpx_import.dart';
@@ -322,7 +324,7 @@ class SettingsScreen extends ConsumerWidget {
 
   Future<void> _importGpx(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
-    final result = await FilePicker.platform.pickFiles(
+    final result = await FilePicker.pickFiles(
       allowMultiple: true,
       type: FileType.custom,
       allowedExtensions: const ['gpx'],
@@ -385,8 +387,14 @@ class SettingsScreen extends ConsumerWidget {
     var importedTracks = 0;
     var newRoutes = 0;
     var grouped = 0;
+    var skipped = 0;
     var counter = 0;
     for (final file in filesToImport) {
+      // Check the size before reading: an oversized file is never loaded.
+      if (file.size > kMaxGpxImportBytes) {
+        skipped++;
+        continue;
+      }
       String? contents;
       if (file.bytes != null) {
         contents = utf8.decode(file.bytes!, allowMalformed: true);
@@ -398,7 +406,13 @@ class SettingsScreen extends ConsumerWidget {
         }
       }
       if (contents == null) continue;
-      final details = parseGpxTrackDetails(contents);
+      final GpxTrack details;
+      try {
+        details = await parseGpxTrackDetailsInBackground(contents);
+      } on FormatException {
+        skipped++;
+        continue;
+      }
       final geometry = details.points;
       if (geometry.length < 2) continue;
       importedTracks++;
@@ -499,10 +513,14 @@ class SettingsScreen extends ConsumerWidget {
         newRoutes++;
       }
     }
+    final skippedNote = skipped == 0
+        ? ''
+        : ' $skipped file${skipped == 1 ? '' : 's'} skipped '
+              '(too large or unreadable).';
     if (importedTracks == 0) {
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('No usable tracks found in the selected files.'),
+        SnackBar(
+          content: Text('No usable tracks found in the selected files.$skippedNote'),
         ),
       );
       return;
@@ -513,7 +531,7 @@ class SettingsScreen extends ConsumerWidget {
         : 'Imported $importedTracks track${importedTracks == 1 ? '' : 's'}: '
               '$newRoutes new route${newRoutes == 1 ? '' : 's'}, '
               '$grouped grouped onto existing routes.';
-    messenger.showSnackBar(SnackBar(content: Text(summary)));
+    messenger.showSnackBar(SnackBar(content: Text('$summary$skippedNote')));
   }
 
   Elapsed? _bestElapsed(Elapsed? a, Elapsed? b) {
@@ -557,6 +575,27 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _deleteAllData(WidgetRef ref) async {
+    // Saved offline regions first: each one has tiles on disk (native
+    // database or raster cache) that the JSON removal below would orphan.
+    final regionRepository = ref.read(offlineRegionRepositoryProvider.notifier);
+    for (final region in [...ref.read(offlineRegionRepositoryProvider)]) {
+      try {
+        await regionRepository.deleteRegion(region.routeId);
+      } catch (_) {
+        // Keep deleting the rest; the catalog is cleared regardless.
+      }
+    }
+    // Cached map tiles are a record of where the user looked, so they go too.
+    final mapCache = ref.read(mapTileCacheDirectoryProvider);
+    if (mapCache != null) {
+      try {
+        if (mapCache.existsSync()) {
+          await mapCache.delete(recursive: true);
+        }
+      } catch (_) {
+        // Degraded storage: the repositories are still cleared below.
+      }
+    }
     final store = ref.read(persistenceStoreProvider);
     for (final key in [
       'routes',
@@ -598,9 +637,12 @@ class SettingsScreen extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: const Text('Privacy'),
         content: const Text(
-          'Against Yesterday works offline. Routes, runs and settings stay on '
-          'this device — there are no accounts, no analytics and nothing leaves '
-          'the phone.',
+          'Routes, runs and settings stay on this device — there are no '
+          'accounts and no analytics. Map tiles are fetched from the map tile '
+          'server (OpenStreetMap/OpenFreeMap by default) only when a map is '
+          'shown, which tells that server your IP address and the area you are '
+          'looking at; offline regions are downloaded the same way. Nothing '
+          'else leaves the phone.',
         ),
         actions: [
           TextButton(

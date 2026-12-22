@@ -29,10 +29,15 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
+    <!-- Routes, recorded runs and settings are location history in plain
+         files under the app documents directory. Auto Backup would upload
+         them to the user's cloud backup, so it is disabled: the data stays
+         on the device unless the user exports it. -->
     <application
         android:label="Against Yesterday"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

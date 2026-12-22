@@ -48,4 +48,31 @@ void main() {
     expect(parseGpxTrack(''), isEmpty);
     expect(parseGpxTrack('<gpx><trk><name>Empty</name></trk></gpx>'), isEmpty);
   });
+
+  test('documents over the import cap are rejected before parsing', () {
+    final oversized = ' ' * (kMaxGpxImportBytes + 1);
+    expect(
+      () => parseGpxTrackDetails(oversized),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('the background parser returns the same track', () async {
+    const contents =
+        '<trkpt lat="52.5" lon="13.4"><ele>34</ele></trkpt>'
+        '<trkpt lat="52.5005" lon="13.4005"/>';
+    final foreground = parseGpxTrackDetails(contents);
+    final background = await parseGpxTrackDetailsInBackground(contents);
+    expect(background.points, foreground.points);
+    expect(background.timestamps, foreground.timestamps);
+    expect(background.altitudes, foreground.altitudes);
+  });
+
+  // A regression guard for the former quadratic scan: every unterminated
+  // point used to rescan the whole remainder. The default test timeout fails
+  // this long before an O(n²) scan of 20k tags finishes.
+  test('many unterminated points stay linear', () {
+    final hostile = '<trkpt lat="52.5" lon="13.4">' * 20000;
+    expect(parseGpxTrack(hostile), isEmpty);
+  });
 }

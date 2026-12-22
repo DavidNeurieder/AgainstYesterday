@@ -9,7 +9,15 @@
 /// elevation profile; extensions are ignored.
 library;
 
+import 'dart:isolate';
+
 import '../../../engine/models.dart';
+
+/// Largest GPX document the importer accepts, in bytes.
+///
+/// A multi-day recording is a few megabytes; the cap keeps a hostile or
+/// broken file from exhausting memory before parsing even starts.
+const int kMaxGpxImportBytes = 20 * 1024 * 1024;
 
 /// A parsed GPX track: its geometry and the (possibly missing) timestamp and
 /// elevation of every point, in the same order.
@@ -25,33 +33,52 @@ class GpxTrack {
   final List<double?> altitudes;
 }
 
+/// Parses [contents] on a background isolate, so importing a large file
+/// cannot block the UI.
+///
+/// Throws a [FormatException] for a document over [kMaxGpxImportBytes].
+Future<GpxTrack> parseGpxTrackDetailsInBackground(String contents) =>
+    Isolate.run(() => parseGpxTrackDetails(contents));
+
 /// Parses a GPX document into geometry plus per-point timestamps/elevation.
 ///
 /// Points without a usable position are dropped, along with their timestamp and
 /// elevation. Values that cannot be parsed become `null` rather than failing
 /// the point, so a partial trace still imports its shape.
+///
+/// The scan is linear in the document length: it never rescans the remainder
+/// of the file for every opening tag (see [_firstMatch]).
 GpxTrack parseGpxTrackDetails(String contents) {
+  if (contents.length > kMaxGpxImportBytes) {
+    throw const FormatException('GPX file is too large to import.');
+  }
   final points = <GeoPoint>[];
   final timestamps = <DateTime?>[];
   final altitudes = <double?>[];
-  for (final match in _trackPointDetailed.allMatches(contents)) {
-    final attributes = match.group(1)!;
-    final inner = match.group(2) ?? '';
+  var consumedUntil = 0;
+  for (final open in _trackPointOpen.allMatches(contents)) {
+    // A nested opening tag inside a point already read belongs to that point.
+    if (open.start < consumedUntil) continue;
+    final attributes = open.group(1)!;
+    var inner = '';
+    if (!attributes.trimRight().endsWith('/')) {
+      final close = _firstMatch(_trackPointClose, contents, open.end);
+      // An unterminated point swallows the rest of the document; stop rather
+      // than rescanning that remainder for every later opening tag.
+      if (close == null) break;
+      inner = contents.substring(open.end, close.start);
+      consumedUntil = close.end;
+    }
     final lat = _attribute('lat', attributes);
     final lon = _attribute('lon', attributes);
     if (lat == null || lon == null) {
       continue;
     }
     points.add(GeoPoint(latitude: lat, longitude: lon));
-    final timeMatch = RegExp(
-      r'<time>(.*?)</time>',
-      caseSensitive: false,
-      dotAll: true,
-    ).firstMatch(inner);
-    var timestamp = timeMatch?.group(1)?.trim();
+    var timestamp = _time.firstMatch(inner)?.group(1)?.trim();
     if (timestamp != null &&
         !timestamp.endsWith('Z') &&
-        !RegExp(r'[+-]\d{2}:\d{2}$').hasMatch(timestamp)) {
+        !_timeZoneSuffix.hasMatch(timestamp)) {
       timestamp = '$timestamp' 'Z';
     }
     DateTime? parsed;
@@ -60,14 +87,9 @@ GpxTrack parseGpxTrackDetails(String contents) {
     }
     timestamps.add(parsed);
 
-    final eleMatch = RegExp(
-      r'<ele>(.*?)</ele>',
-      caseSensitive: false,
-      dotAll: true,
-    ).firstMatch(inner);
-    final parsedElevation = eleMatch == null
-        ? null
-        : double.tryParse(eleMatch.group(1)!.trim());
+    final parsedElevation = double.tryParse(
+      _elevation.firstMatch(inner)?.group(1)?.trim() ?? '',
+    );
     altitudes.add(
       parsedElevation != null && parsedElevation.isFinite
           ? parsedElevation
@@ -93,12 +115,37 @@ List<TrackPoint> geometryToTrack(List<GeoPoint> geometry) => [
     ),
 ];
 
-/// A `<trkpt ...>` opening/self-closing tag, its attributes and inner XML.
-final RegExp _trackPointDetailed = RegExp(
-  r'<trkpt\b([^>]*)(?:>(.*?)</trkpt>|/>)',
+/// The first match of [pattern] at or after [start], without copying the
+/// remainder of [input]. Iterating `allMatches` is lazy, so this stops at the
+/// first hit and each call costs only the distance it scans.
+Match? _firstMatch(RegExp pattern, String input, int start) {
+  for (final match in pattern.allMatches(input, start)) {
+    return match;
+  }
+  return null;
+}
+
+/// A `<trkpt ...>` opening tag. Bounded to one tag: `[^>]*` cannot run past
+/// the closing angle bracket, so matching stays linear.
+final RegExp _trackPointOpen = RegExp(
+  r'<trkpt\b([^>]*)>',
+  caseSensitive: false,
+);
+
+/// The closing tag of the current `<trkpt>`.
+final RegExp _trackPointClose = RegExp(r'</trkpt\s*>', caseSensitive: false);
+
+final RegExp _time = RegExp(
+  r'<time>(.*?)</time>',
   caseSensitive: false,
   dotAll: true,
 );
+final RegExp _elevation = RegExp(
+  r'<ele>(.*?)</ele>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _timeZoneSuffix = RegExp(r'[+-]\d{2}:\d{2}$');
 
 /// One numeric attribute of a tag, whichever quote style it uses.
 double? _attribute(String name, String attributes) {

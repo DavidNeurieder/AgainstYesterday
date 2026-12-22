@@ -13,6 +13,19 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Routes, recorded runs and settings are location history in the
+    // documents directory. Keep them out of iCloud and iTunes backups, matching
+    // the Android manifest's allowBackup="false".
+    if let documents = FileManager.default.urls(
+      for: .documentDirectory, in: .userDomainMask
+    ).first {
+      try? FileManager.default.createDirectory(
+        at: documents, withIntermediateDirectories: true)
+      var documentsURL = documents
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? documentsURL.setResourceValues(values)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

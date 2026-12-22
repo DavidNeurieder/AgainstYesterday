@@ -157,3 +157,7 @@ manufacturer (OEM background restrictions differ). Tick each device.
 - [ ] Completed recordings hold only their intended coordinates.
 - [ ] Deleted activities are unreachable through normal flows.
 - [ ] Release logs do not expose raw coordinates.
+- [ ] Cloud backup is off: no `allowBackup` in the merged manifest (defaults to
+      true when absent), and the iOS documents directory is excluded from
+      backup.
+- [ ] The Privacy dialog and project page describe map-tile network traffic.

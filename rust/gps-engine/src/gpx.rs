@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use crate::error::{GpxError, TrackField};
 use crate::geo::Coordinate;
@@ -116,11 +116,16 @@ pub fn parse_gpx(data: &[u8]) -> Result<Track, GpxError> {
             },
             Event::Text(text) => {
                 if field.is_some() {
-                    text_buf.push_str(
-                        &text
-                            .unescape()
-                            .map_err(|e| GpxError::Parse(e.to_string()))?,
-                    );
+                    // Decode the declared encoding, then resolve XML entities.
+                    let decoded = text.decode().map_err(|e| GpxError::Parse(e.to_string()))?;
+                    let unescaped = quick_xml::escape::unescape(&decoded)
+                        .map_err(|e| GpxError::Parse(e.to_string()))?;
+                    text_buf.push_str(&unescaped);
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if field.is_some() {
+                    append_reference(&reference, &mut text_buf)?;
                 }
             }
             Event::CData(cdata) => {
@@ -270,6 +275,33 @@ fn begin_trkpt(
     }
     if lat.is_none() || lon.is_none() {
         return Err(GpxError::Parse("trkpt missing lat/lon attributes".into()));
+    }
+    Ok(())
+}
+
+/// Appends one XML reference (`&name;` or `&#n;`) to the captured text.
+///
+/// Only the five predefined entities and numeric character references are
+/// resolved. Custom entities declared in a DTD are deliberately ignored, so a
+/// billion-laughs document cannot expand here.
+fn append_reference(reference: &BytesRef<'_>, out: &mut String) -> Result<(), GpxError> {
+    if let Some(resolved) = reference
+        .resolve_char_ref()
+        .map_err(|e| GpxError::Parse(e.to_string()))?
+    {
+        out.push(resolved);
+        return Ok(());
+    }
+    let name = reference
+        .decode()
+        .map_err(|e| GpxError::Parse(e.to_string()))?;
+    match name.as_ref() {
+        "amp" => out.push('&'),
+        "lt" => out.push('<'),
+        "gt" => out.push('>'),
+        "quot" => out.push('"'),
+        "apos" => out.push('\''),
+        _ => {}
     }
     Ok(())
 }

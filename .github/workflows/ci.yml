@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The workflows only read the repository; no job here needs a write token.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
