@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # API overview
 
 This page describes the curated Python API of `against_yesterday` (version
-`0.1.0`). Values and algorithms come from the Rust `gps-engine` crate; the
+`0.2.0`). Values and algorithms come from the Rust `gps-engine` crate; the
 Python layer wraps them without reimplementing GPS logic. Not every Rust module
 is exposed — see [Scope](#scope).
 
@@ -65,12 +65,18 @@ and read-only properties listed here.
   plain strings remain valid inputs; snapshots expose the corresponding enum
   members, which compare equal to their string values.
 - **Representations.** Public value objects implement a useful `__repr__`.
+- **Docstrings.** Every public class, function and method carries a `__doc__`
+  string, so `help(ay.Track.filter)` works directly in the REPL. A pytest check
+  in `tests/test_api_surface.py` keeps `_native.pyi` and these docstrings in
+  sync with the compiled extension.
 
 ## Tracks and GPX
 
-- `parse_gpx(data: str) -> Track` — parse GPX text.
+- `parse_gpx(data: str | bytes | os.PathLike) -> Track` — parse GPX content
+  (`str`/`bytes`) or read a GPX file (`os.PathLike` via `os.fspath`).
 - `Track(points: list[TrackPoint])` — build from points.
-- `Track.from_gpx_path(path-like) -> Track`, `Track.from_gpx(data: str) -> Track`.
+- `Track.from_gpx_path(path-like) -> Track`,
+  `Track.from_gpx(data: str | bytes | os.PathLike) -> Track`.
 - `track.to_gpx() -> str`, `track.to_gpx_path(path-like) -> None`.
 - Read-only properties: `point_count`, `distance_m`, `duration_s`,
   `average_speed_mps`, `elevation_gain_m`, `elevation_loss_m`, `start_time_ms`,

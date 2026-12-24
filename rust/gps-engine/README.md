@@ -10,6 +10,17 @@ It powers route matching and "you vs your previous self" ghost racing for
 running and cycling. The crate has **no** Flutter, SQLite, network, or mobile
 bindings: it is a pure, deterministic, synchronous library plus a small CLI.
 
+## Install
+
+As a Rust library, add `gps-engine = { git = "https://github.com/DavidNeurieder/AgainstYesterday" }`
+to your `Cargo.toml` and start with `use gps_engine::prelude::*;` (see the
+runnable example in the crate docs). To install the companion CLI binary:
+
+```bash
+cargo install --path rust/gps-engine   # from a repository checkout
+gps-engine --help
+```
+
 ## Run
 
 ```
@@ -18,7 +29,7 @@ cargo run --example evaluate
 cargo run --example analyze
 cargo run --release --example bench -- --tracks 200
 cargo run --example generate_corpus
-cargo doc --no-deps
+make engine-doc   # cargo doc --no-deps with warnings denied
 ```
 
 The `evaluate` example (§38–§40) turns the labeled corpus into a confusion
@@ -42,6 +53,9 @@ cargo run --bin gps-engine -- map        a.gpx [more.gpx|dirs...] [--out map.htm
 cargo run --bin gps-engine -- discover   ./tracks/
 cargo run --bin gps-engine -- evaluate   testdata/synthetic/
 cargo run --bin gps-engine -- benchmark  ./tracks/
+cargo run --bin gps-engine -- quality
+cargo run --bin gps-engine -- group      ./tracks/ --out grouped
+cargo run --bin gps-engine -- segments   track.gpx --segments 10
 ```
 
 `inspect`/`process` summarize a track; `compare` prints the structured
@@ -97,8 +111,12 @@ directory default to `map.html` in the current directory.
 |-------------|-------------------------------------------------------------|
 | `units`     | `Distance`, `Duration`, `Speed`, `Timestamp` newtypes       |
 | `geo`       | distance, bearing, interpolation, polyline, projection      |
-| `track`     | `TrackPoint` / `Track` model, validation, statistics        |
+| `track`     | `TrackPoint` / `Track` model and validation                |
 | `track`     | processing: filter / simplify / resample-by-distance       |
+| `analytics` | pace splits, gap curve, progression and rank               |
+| `estimate` / `filtering` | uncertainty-aware estimation and adaptive outlier gating |
+| `gps` / `live` / `replay` | raw fixes, stateful live recording, deterministic replay |
+| `quality_metrics` | scored synthetic GPS quality scenarios                 |
 | `route`     | canonical `Route` model + projection to the distance axis   |
 | `route`     | pairwise matching: structured `MatchScore` diagnostics      |
 | `route`     | discovery: cluster recordings into routes (`RouteCatalog`)  |
@@ -112,12 +130,14 @@ directory default to `map.html` in the current directory.
 | `viz`       | self-contained HTML map for inspecting tracks in a browser  |
 | `error`     | typed errors                                                |
 
-Planned (later phases): FFI bindings for Flutter (`#43` postpones them, along
-with SQLite/network features). Matching exposes individual metrics (start/end
-distance, length ratio, spatial overlap, direction) rather than one magic
-score — the provisional `overall_score` is documented as tunable against the
-labeled corpus, and the matcher's conservative geometry defaults are measured
-(see below).
+The Flutter client consumes the engine through its `cdylib` C API v1:
+[`include/gps_engine.h`](include/gps_engine.h) declares the symbols and
+[`docs/capi_v1.md`](docs/capi_v1.md) specifies the little-endian wire format,
+status codes, ownership and versioning. Matching exposes individual metrics
+(start/end distance, length ratio, spatial overlap, direction) rather than one
+magic score — the provisional `overall_score` is documented as tunable against
+the labeled corpus, and the matcher's conservative geometry defaults are
+measured (see below).
 
 ## Labeled-corpus metrics (§38–§40)
 
@@ -167,8 +187,9 @@ GPX → Track → validation → filtering → simplification → resampling →
     → Attempt / Matcher → Discovery → canonical route → Performance → Ghost
 ```
 
-`cargo test` runs 178 tests (plus property cases) with no phone, GPS chip, or
-internet connection — the definition of "engine complete" in §44.
+`cargo test` runs the full unit, integration and property-test suite with no
+phone, GPS chip, or internet connection — the definition of "engine complete"
+in §44, including the C ABI v1 layout and robustness tests.
 
 ## License
 

@@ -52,6 +52,39 @@ fn invalid_input(message: impl Into<String>) -> PyErr {
     python_error("InvalidInputError", message)
 }
 
+/// Accepts GPX data as `str` or `bytes`, or a file path via `os.PathLike`.
+///
+/// `str`/`bytes` are parsed directly (the Rust GPX parser handles XML
+/// encodings); path-like inputs go through `os.fspath` and the engine's file
+/// reader so `pathlib.Path` and custom path objects work.
+fn track_from_gpx_input(input: &Bound<'_, PyAny>) -> PyResult<PyTrack> {
+    if let Ok(text) = input.extract::<String>() {
+        return track_from_gpx_bytes(text.as_bytes());
+    }
+    if let Ok(bytes) = input.extract::<Vec<u8>>() {
+        return track_from_gpx_bytes(&bytes);
+    }
+    let py = input.py();
+    let fspath = py
+        .import("os")?
+        .getattr("fspath")?
+        .call1((input,))
+        .map_err(|_| {
+            invalid_input("expected GPX data as str, bytes, or an os.PathLike object")
+        })?;
+    let path = fspath.extract::<String>().map_err(|_| {
+        invalid_input("os.fspath() did not return a UTF-8 string for GPX path")
+    })?;
+    let path = PathBuf::from(path);
+    let inner = gps_engine::read_gpx_file(path).map_err(parse_err)?;
+    Ok(PyTrack { inner })
+}
+
+fn track_from_gpx_bytes(bytes: &[u8]) -> PyResult<PyTrack> {
+    let inner = parse_gpx_impl(bytes).map_err(parse_err)?;
+    Ok(PyTrack { inner })
+}
+
 fn geo_err(err: gps_engine::GeoError) -> PyErr {
     python_error("GeoError", err.to_string())
 }
@@ -181,6 +214,7 @@ fn parse_coordinate(latitude: f64, longitude: f64) -> PyResult<Coordinate> {
     Coordinate::new(latitude, longitude).map_err(geo_err)
 }
 
+/// One GPS track point: coordinates, timestamp, and optional sensors.
 #[pyclass(name = "TrackPoint", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyTrackPoint {
@@ -204,6 +238,7 @@ struct PyTrackPoint {
 impl PyTrackPoint {
     #[new]
     #[pyo3(signature = (latitude, longitude, timestamp_ms, altitude_m=None, speed_mps=None, accuracy_m=None, bearing_deg=None))]
+    /// Creates a track point with validated coordinates and optional sensor values.
     fn new(
         latitude: f64,
         longitude: f64,
@@ -287,6 +322,7 @@ impl From<&RustTrackPoint> for PyTrackPoint {
     }
 }
 
+/// Iterator over TrackPoint values.
 #[pyclass(name = "TrackPointIterator", module = "against_yesterday")]
 struct PyTrackPointIterator {
     points: std::vec::IntoIter<RustTrackPoint>,
@@ -310,6 +346,7 @@ impl PyTrackPointIterator {
     }
 }
 
+/// Thresholds for moving-time and stopped-time classification.
 #[pyclass(name = "MovingConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyMovingConfig {
@@ -323,6 +360,7 @@ struct PyMovingConfig {
 impl PyMovingConfig {
     #[new]
     #[pyo3(signature = (min_speed_mps=0.5, min_stop_duration_s=5.0))]
+    /// Creates a moving-time configuration with thresholds in m/s and seconds.
     fn new(min_speed_mps: f64, min_stop_duration_s: f64) -> PyResult<Self> {
         Ok(PyMovingConfig {
             min_speed_mps: non_negative("min_speed_mps", min_speed_mps)?,
@@ -347,6 +385,7 @@ impl From<&PyMovingConfig> for RustMovingConfig {
     }
 }
 
+/// Quality-filter thresholds for track cleaning.
 #[pyclass(name = "FilterConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyFilterConfig {
@@ -364,6 +403,7 @@ struct PyFilterConfig {
 impl PyFilterConfig {
     #[new]
     #[pyo3(signature = (max_accuracy_m=Some(50.0), max_speed_kmh=Some(500.0), max_jump_m=Some(200.0), max_time_gap_s=Some(60.0)))]
+    /// Creates a quality-filter configuration.
     fn new(
         max_accuracy_m: Option<f64>,
         max_speed_kmh: Option<f64>,
@@ -379,6 +419,7 @@ impl PyFilterConfig {
     }
 
     #[staticmethod]
+    /// Returns the stricter filter profile used for route matching.
     fn matching() -> Self {
         let cfg = RustFilterConfig::matching();
         PyFilterConfig {
@@ -408,6 +449,7 @@ impl From<&PyFilterConfig> for RustFilterConfig {
     }
 }
 
+/// Douglas-Peucker tolerance (metres) for track simplification.
 #[pyclass(name = "SimplifyConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PySimplifyConfig {
@@ -419,6 +461,7 @@ struct PySimplifyConfig {
 impl PySimplifyConfig {
     #[new]
     #[pyo3(signature = (tolerance_m=2.0))]
+    /// Creates a simplification config with tolerance_m in metres.
     fn new(tolerance_m: f64) -> PyResult<Self> {
         Ok(PySimplifyConfig {
             tolerance_m: non_negative("tolerance_m", tolerance_m)?,
@@ -438,6 +481,7 @@ impl From<&PySimplifyConfig> for RustSimplifyConfig {
     }
 }
 
+/// Summary of what a filter() call removed.
 #[pyclass(name = "ProcessingReport", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyProcessingReport {
@@ -479,6 +523,7 @@ impl From<RustProcessingReport> for PyProcessingReport {
     }
 }
 
+/// Result of projecting a coordinate onto a route.
 #[pyclass(name = "Projection", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyProjection {
@@ -524,6 +569,7 @@ impl From<RustProjection> for PyProjection {
     }
 }
 
+/// A point on a route at a given distance along it.
 #[pyclass(name = "RoutePoint", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyRoutePoint {
@@ -555,6 +601,7 @@ impl From<RustRoutePoint> for PyRoutePoint {
     }
 }
 
+/// Iterator over (latitude, longitude) route vertices.
 #[pyclass(name = "RouteCoordinateIterator", module = "against_yesterday")]
 struct PyRouteCoordinateIterator {
     coordinates: std::vec::IntoIter<Coordinate>,
@@ -580,6 +627,7 @@ impl PyRouteCoordinateIterator {
     }
 }
 
+/// Canonical polyline with a stable distance axis.
 #[pyclass(name = "Route", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyRoute {
@@ -589,6 +637,7 @@ struct PyRoute {
 #[pymethods]
 impl PyRoute {
     #[new]
+    /// Builds a route from at least two (latitude, longitude) coordinates.
     fn new(coordinates: Vec<(f64, f64)>) -> PyResult<Self> {
         let geometry = coordinates
             .into_iter()
@@ -599,10 +648,12 @@ impl PyRoute {
     }
 
     #[getter]
+    /// Total route length in metres.
     fn length_m(&self) -> f64 {
         self.inner.length().meters()
     }
 
+    /// Returns the route vertices as (latitude, longitude) tuples.
     fn geometry(&self) -> Vec<(f64, f64)> {
         self.inner
             .geometry()
@@ -612,20 +663,24 @@ impl PyRoute {
     }
 
     #[getter]
+    /// Alias for geometry(), returning (latitude, longitude) tuples.
     fn coordinates(&self) -> Vec<(f64, f64)> {
         self.geometry()
     }
 
+    /// First (latitude, longitude) coordinate of the route.
     fn start(&self) -> (f64, f64) {
         let c = self.inner.start();
         (c.latitude(), c.longitude())
     }
 
+    /// Last (latitude, longitude) coordinate of the route.
     fn end(&self) -> (f64, f64) {
         let c = self.inner.end();
         (c.latitude(), c.longitude())
     }
 
+    /// Interpolated coordinate at distance_m along the route, or None.
     fn coordinate_at(&self, distance_m: f64) -> PyResult<Option<(f64, f64)>> {
         let distance_m = non_negative("distance_m", distance_m)?;
         Ok(self
@@ -634,22 +689,26 @@ impl PyRoute {
             .map(|c| (c.latitude(), c.longitude())))
     }
 
+    /// Projects a coordinate onto the route, returning a Projection.
     fn project(&self, latitude: f64, longitude: f64) -> PyResult<PyProjection> {
         let c = parse_coordinate(latitude, longitude)?;
         Ok(PyProjection::from(self.inner.project(c)))
     }
 
+    /// Nearest RoutePoint on the route to the given coordinate.
     fn nearest(&self, latitude: f64, longitude: f64) -> PyResult<PyRoutePoint> {
         let c = parse_coordinate(latitude, longitude)?;
         Ok(PyRoutePoint::from(self.inner.nearest(c)))
     }
 
+    /// Returns the same route traversed in reverse.
     fn reversed(&self) -> PyRoute {
         PyRoute {
             inner: self.inner.reversed(),
         }
     }
 
+    /// Checks whether the given start/end coordinates imply reversed travel.
     fn runs_in_reverse(
         &self,
         start_lat: f64,
@@ -691,6 +750,7 @@ impl PyRoute {
     }
 }
 
+/// Validated sequence of TrackPoints with derived statistics.
 #[pyclass(name = "Track", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyTrack {
@@ -700,6 +760,7 @@ struct PyTrack {
 #[pymethods]
 impl PyTrack {
     #[new]
+    /// Builds a validated Track from TrackPoints.
     fn new(points: Vec<PyTrackPoint>) -> PyResult<Self> {
         let rust_points = points
             .iter()
@@ -710,68 +771,80 @@ impl PyTrack {
     }
 
     #[staticmethod]
+    /// Reads and parses a GPX file from a path-like value.
     fn from_gpx_path(path: PathBuf) -> PyResult<Self> {
         let inner = gps_engine::read_gpx_file(path).map_err(parse_err)?;
         Ok(PyTrack { inner })
     }
 
     #[staticmethod]
-    fn from_gpx(data: &str) -> PyResult<Self> {
-        let inner = parse_gpx_impl(data.as_bytes()).map_err(parse_err)?;
-        Ok(PyTrack { inner })
+    /// Parses GPX data from str, bytes, or a path-like value.
+    fn from_gpx(data: &Bound<'_, PyAny>) -> PyResult<Self> {
+        track_from_gpx_input(data)
     }
 
+    /// Serializes this track to GPX text.
     fn to_gpx(&self) -> PyResult<String> {
         let mut out = Vec::new();
         write_gpx_impl(&self.inner, &mut out).map_err(write_err)?;
         String::from_utf8(out).map_err(|e| python_error("GpxWriteError", e.to_string()))
     }
 
+    /// Writes this track as a GPX file.
     fn to_gpx_path(&self, path: PathBuf) -> PyResult<()> {
         write_gpx_file(&self.inner, path).map_err(write_err)
     }
 
     #[getter]
+    /// Number of points in the track.
     fn point_count(&self) -> usize {
         self.inner.len()
     }
 
     #[getter]
+    /// Total distance in metres.
     fn distance_m(&self) -> f64 {
         self.inner.distance().meters()
     }
 
     #[getter]
+    /// Elapsed time from first to last point, in seconds.
     fn duration_s(&self) -> f64 {
         self.inner.duration().as_secs()
     }
 
     #[getter]
+    /// Average speed in metres per second.
     fn average_speed_mps(&self) -> f64 {
         self.inner.average_speed().mps()
     }
 
     #[getter]
+    /// Raw cumulative elevation gain in metres (None without altitude data).
     fn elevation_gain_m(&self) -> f64 {
         self.inner.elevation_gain()
     }
 
     #[getter]
+    /// Raw cumulative elevation loss in metres (None without altitude data).
     fn elevation_loss_m(&self) -> f64 {
         self.inner.elevation_loss()
     }
 
     #[getter]
+    /// Unix timestamp in milliseconds of the first point.
     fn start_time_ms(&self) -> Option<i64> {
         self.inner.start().map(|p| p.timestamp().unix_ms())
     }
 
     #[getter]
+    /// Unix timestamp in milliseconds of the last point.
     fn end_time_ms(&self) -> Option<i64> {
         self.inner.end().map(|p| p.timestamp().unix_ms())
     }
 
     #[pyo3(signature = (config=None))]
+    /// Time spent moving, in seconds.
     fn moving_duration_s(&self, config: Option<PyMovingConfig>) -> f64 {
         let cfg = config
             .as_ref()
@@ -781,6 +854,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (config=None))]
+    /// Time spent stopped, in seconds.
     fn paused_duration_s(&self, config: Option<PyMovingConfig>) -> f64 {
         let cfg = config
             .as_ref()
@@ -790,6 +864,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (config=None))]
+    /// Average speed while moving, in metres per second.
     fn moving_speed_mps(&self, config: Option<PyMovingConfig>) -> f64 {
         let cfg = config
             .as_ref()
@@ -798,10 +873,12 @@ impl PyTrack {
         self.inner.moving_speed(&cfg).mps()
     }
 
+    /// Returns a list of all TrackPoints.
     fn points(&self) -> Vec<PyTrackPoint> {
         self.inner.points().iter().map(PyTrackPoint::from).collect()
     }
 
+    /// Returns a list of (latitude, longitude) tuples.
     fn coordinates(&self) -> Vec<(f64, f64)> {
         self.inner
             .coordinates()
@@ -811,6 +888,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (config=None))]
+    /// Filters implausible points; returns (Track, ProcessingReport).
     fn filter(
         &self,
         py: Python<'_>,
@@ -826,6 +904,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (tolerance_m=2.0, config=None))]
+    /// Simplifies geometry with Douglas-Peucker tolerance_m.
     fn simplify(
         &self,
         py: Python<'_>,
@@ -843,6 +922,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (interval_m))]
+    /// Resamples to evenly spaced points interval_m metres apart.
     fn resample_by_distance(&self, py: Python<'_>, interval_m: f64) -> PyResult<PyTrack> {
         let interval_m = positive("interval_m", interval_m)?;
         let track = self.inner.clone();
@@ -853,6 +933,7 @@ impl PyTrack {
         })
     }
 
+    /// Returns this track with points in reverse order.
     fn reversed(&self) -> PyTrack {
         PyTrack {
             inner: self.inner.reversed(),
@@ -860,6 +941,7 @@ impl PyTrack {
     }
 
     #[pyo3(signature = (config=None))]
+    /// Computes pace, elevation and quality analytics.
     fn analytics(&self, py: Python<'_>, config: Option<PyMovingConfig>) -> PyTrackAnalytics {
         let cfg = config
             .as_ref()
@@ -899,6 +981,7 @@ impl PyTrack {
     }
 }
 
+/// One (distance_m, elapsed_s) profile point.
 #[pyclass(name = "AttemptSample", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyAttemptSample {
@@ -911,6 +994,7 @@ struct PyAttemptSample {
 #[pymethods]
 impl PyAttemptSample {
     #[new]
+    /// Creates one (distance_m, elapsed_s) profile point.
     fn new(distance_m: f64, elapsed_s: f64) -> PyResult<Self> {
         Ok(PyAttemptSample {
             distance_m: non_negative("distance_m", distance_m)?,
@@ -944,6 +1028,7 @@ impl From<RustAttemptSample> for PyAttemptSample {
     }
 }
 
+/// Iterator over AttemptSample values.
 #[pyclass(name = "AttemptSampleIterator", module = "against_yesterday")]
 struct PyAttemptSampleIterator {
     samples: std::vec::IntoIter<RustAttemptSample>,
@@ -967,6 +1052,7 @@ impl PyAttemptSampleIterator {
     }
 }
 
+/// Thresholds for moving-time projection of an Attempt.
 #[pyclass(name = "AttemptMovingConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyAttemptMovingConfig {
@@ -980,6 +1066,7 @@ struct PyAttemptMovingConfig {
 impl PyAttemptMovingConfig {
     #[new]
     #[pyo3(signature = (min_speed_mps=0.5, min_stop_duration_s=5.0))]
+    /// Creates thresholds for moving-time projection.
     fn new(min_speed_mps: f64, min_stop_duration_s: f64) -> PyResult<Self> {
         Ok(PyAttemptMovingConfig {
             min_speed_mps: non_negative("min_speed_mps", min_speed_mps)?,
@@ -1004,6 +1091,7 @@ impl From<&PyAttemptMovingConfig> for RustAttemptMovingConfig {
     }
 }
 
+/// Distance-to-elapsed-time profile of a run along a route.
 #[pyclass(name = "Attempt", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyAttempt {
@@ -1013,6 +1101,7 @@ struct PyAttempt {
 #[pymethods]
 impl PyAttempt {
     #[staticmethod]
+    /// Builds an Attempt from (distance_m, elapsed_s) pairs.
     fn from_samples(samples: Vec<PyAttemptSample>) -> PyResult<Self> {
         let samples = samples.iter().map(RustAttemptSample::from).collect();
         let inner = RustAttempt::from_samples(samples).map_err(attempt_err)?;
@@ -1021,6 +1110,7 @@ impl PyAttempt {
 
     #[staticmethod]
     #[pyo3(signature = (track, route, axis="clock", moving_config=None))]
+    /// Projects a Track onto a Route to build an Attempt.
     fn from_track(
         track: &PyTrack,
         route: &PyRoute,
@@ -1040,6 +1130,7 @@ impl PyAttempt {
         Ok(PyAttempt { inner })
     }
 
+    /// Elapsed seconds at distance_m, or None outside the profile.
     fn time_at(&self, distance_m: f64) -> PyResult<Option<f64>> {
         let distance_m = non_negative("distance_m", distance_m)?;
         Ok(self
@@ -1048,6 +1139,7 @@ impl PyAttempt {
             .map(|d| d.as_secs()))
     }
 
+    /// Distance in metres at elapsed_s, or None outside the profile.
     fn distance_at(&self, elapsed_s: f64) -> PyResult<Option<f64>> {
         let elapsed_s = non_negative("elapsed_s", elapsed_s)?;
         Ok(self
@@ -1057,15 +1149,18 @@ impl PyAttempt {
     }
 
     #[getter]
+    /// Total elapsed time in seconds.
     fn elapsed_time_s(&self) -> f64 {
         self.inner.elapsed_time.as_secs()
     }
 
     #[getter]
+    /// Total distance in metres.
     fn distance_m(&self) -> f64 {
         self.inner.distance.meters()
     }
 
+    /// Returns a list of all AttemptSamples.
     fn samples(&self) -> Vec<PyAttemptSample> {
         self.inner
             .samples
@@ -1104,6 +1199,7 @@ impl PyAttempt {
     }
 }
 
+/// Sampling configuration for pointwise performance comparison.
 #[pyclass(name = "ComparisonConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyComparisonConfig {
@@ -1115,6 +1211,7 @@ struct PyComparisonConfig {
 impl PyComparisonConfig {
     #[new]
     #[pyo3(signature = (step_m=100.0))]
+    /// Creates a comparison config with step_m sampling interval.
     fn new(step_m: f64) -> PyResult<Self> {
         Ok(PyComparisonConfig {
             step_m: positive("step_m", step_m)?,
@@ -1134,6 +1231,7 @@ impl From<&PyComparisonConfig> for RustComparisonConfig {
     }
 }
 
+/// Time difference at one distance along a route.
 #[pyclass(name = "ComparisonPoint", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyComparisonPoint {
@@ -1153,6 +1251,7 @@ impl PyComparisonPoint {
     }
 }
 
+/// Pointwise comparison of two Attempts.
 #[pyclass(name = "PerformanceComparison", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyPerformanceComparison {
@@ -1176,6 +1275,7 @@ impl PyPerformanceComparison {
     }
 }
 
+/// Compares a reference Attempt against a current Attempt pointwise.
 #[pyfunction]
 #[pyo3(signature = (reference, current, config=None))]
 fn compare_performances(
@@ -1205,6 +1305,7 @@ fn compare_performances(
     }
 }
 
+/// Ghost's distance and time difference at a queried point.
 #[pyclass(name = "GhostState", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyGhostState {
@@ -1236,6 +1337,7 @@ impl From<RustGhostState> for PyGhostState {
     }
 }
 
+/// GhostState with spatial gap and confidence.
 #[pyclass(name = "GhostSnapshot", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyGhostSnapshot {
@@ -1271,6 +1373,7 @@ impl From<RustGhostSnapshot> for PyGhostSnapshot {
     }
 }
 
+/// Duel between a reference (PB) Attempt and a current Attempt.
 #[pyclass(name = "Ghost", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyGhost {
@@ -1280,12 +1383,14 @@ struct PyGhost {
 #[pymethods]
 impl PyGhost {
     #[new]
+    /// Creates a duel between a reference Attempt and a current Attempt.
     fn new(reference: &PyAttempt, current: &PyAttempt) -> Self {
         PyGhost {
             inner: RustGhost::new(reference.inner.clone(), current.inner.clone()),
         }
     }
 
+    /// Ghost state at elapsed_s seconds, or None.
     fn state_at(&self, elapsed_s: f64) -> PyResult<Option<PyGhostState>> {
         let elapsed_s = non_negative("elapsed_s", elapsed_s)?;
         Ok(self
@@ -1294,6 +1399,7 @@ impl PyGhost {
             .map(PyGhostState::from))
     }
 
+    /// Ghost state at distance_m metres, or None.
     fn state_at_distance(&self, distance_m: f64) -> PyResult<Option<PyGhostState>> {
         let distance_m = non_negative("distance_m", distance_m)?;
         Ok(self
@@ -1302,6 +1408,7 @@ impl PyGhost {
             .map(PyGhostState::from))
     }
 
+    /// Ghost snapshot (with spatial gap and confidence) at elapsed_s.
     fn snapshot_at(&self, elapsed_s: f64) -> PyResult<Option<PyGhostSnapshot>> {
         let elapsed_s = non_negative("elapsed_s", elapsed_s)?;
         Ok(self
@@ -1310,6 +1417,7 @@ impl PyGhost {
             .map(PyGhostSnapshot::from))
     }
 
+    /// Ghost snapshot at distance_m.
     fn snapshot_at_distance(&self, distance_m: f64) -> PyResult<Option<PyGhostSnapshot>> {
         let distance_m = non_negative("distance_m", distance_m)?;
         Ok(self
@@ -1323,6 +1431,7 @@ impl PyGhost {
     }
 }
 
+/// Raw GPS fix with timestamp, coordinates, and optional sensors.
 #[pyclass(name = "GpsFix", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyGpsFix {
@@ -1333,6 +1442,7 @@ struct PyGpsFix {
 impl PyGpsFix {
     #[new]
     #[pyo3(signature = (timestamp_ms, latitude, longitude, accuracy_m=None, altitude_m=None, speed_mps=None, bearing_deg=None))]
+    /// Creates a raw GPS fix with optional accuracy, altitude, speed and bearing.
     fn new(
         timestamp_ms: i64,
         latitude: f64,
@@ -1402,6 +1512,7 @@ impl PyGpsFix {
     }
 }
 
+/// Configuration for live route matching.
 #[pyclass(name = "LiveConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyLiveConfig {
@@ -1413,6 +1524,7 @@ struct PyLiveConfig {
 impl PyLiveConfig {
     #[new]
     #[pyo3(signature = (off_route_threshold_m=30.0))]
+    /// Creates a live-recording config with off_route_threshold_m.
     fn new(off_route_threshold_m: f64) -> PyResult<Self> {
         Ok(PyLiveConfig {
             off_route_threshold_m: non_negative("off_route_threshold_m", off_route_threshold_m)?,
@@ -1436,6 +1548,7 @@ impl From<&PyLiveConfig> for RustLiveConfig {
     }
 }
 
+/// Live ghost gap with spatial distance and confidence.
 #[pyclass(name = "LiveGhostSnapshot", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyLiveGhostSnapshot {
@@ -1477,6 +1590,7 @@ impl From<RustLiveGhostSnapshot> for PyLiveGhostSnapshot {
     }
 }
 
+/// State of a live recording at one fix.
 #[pyclass(name = "LiveSnapshot", module = "against_yesterday")]
 struct PyLiveSnapshot {
     #[pyo3(get)]
@@ -1541,6 +1655,7 @@ impl PyLiveSnapshot {
     }
 }
 
+/// Ghost profile driven by live distance and moving time.
 #[pyclass(name = "LiveGhost", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyLiveGhost {
@@ -1550,6 +1665,7 @@ struct PyLiveGhost {
 #[pymethods]
 impl PyLiveGhost {
     #[new]
+    /// Creates a live ghost from (distance_m, elapsed_s) pairs.
     fn new(samples: Vec<(f64, f64)>) -> PyResult<Self> {
         let mut validated = Vec::with_capacity(samples.len());
         for (distance_m, elapsed_s) in samples {
@@ -1564,10 +1680,12 @@ impl PyLiveGhost {
     }
 
     #[getter]
+    /// Total elapsed time of the ghost profile, in seconds.
     fn elapsed_time_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed_time().as_secs())
     }
 
+    /// Ghost distance in metres at elapsed_s.
     fn distance_at(&self, elapsed_s: f64) -> PyResult<f64> {
         let elapsed_s = non_negative("elapsed_s", elapsed_s)?;
         Ok(self
@@ -1576,6 +1694,7 @@ impl PyLiveGhost {
             .meters())
     }
 
+    /// Ghost elapsed seconds at distance_m.
     fn time_at(&self, distance_m: f64) -> PyResult<f64> {
         let distance_m = non_negative("distance_m", distance_m)?;
         Ok(self
@@ -1584,6 +1703,7 @@ impl PyLiveGhost {
             .as_secs())
     }
 
+    /// Ghost snapshot at current_distance_m and moving_s.
     fn snapshot(&self, current_distance_m: f64, moving_s: f64) -> PyResult<PyLiveGhostSnapshot> {
         let current_distance_m = non_negative("current_distance_m", current_distance_m)?;
         let moving_s = non_negative("moving_s", moving_s)?;
@@ -1593,6 +1713,7 @@ impl PyLiveGhost {
         )))
     }
 
+    /// Returns a list of (distance_m, elapsed_s) pairs.
     fn samples(&self) -> Vec<(f64, f64)> {
         self.inner
             .samples
@@ -1610,6 +1731,7 @@ impl PyLiveGhost {
     }
 }
 
+/// Stateful live-run recorder driven by raw GpsFixes.
 #[pyclass(name = "LiveRecorder", module = "against_yesterday")]
 struct PyLiveRecorder {
     inner: RustLiveRecorder,
@@ -1619,6 +1741,7 @@ struct PyLiveRecorder {
 impl PyLiveRecorder {
     #[new]
     #[pyo3(signature = (route=None, config=None))]
+    /// Creates a stateful live recorder, optionally bound to a Route.
     fn new(route: Option<&PyRoute>, config: Option<PyLiveConfig>) -> Self {
         let cfg = config
             .as_ref()
@@ -1631,22 +1754,27 @@ impl PyLiveRecorder {
     }
 
     #[pyo3(signature = (ghost=None))]
+    /// Sets or clears the LiveGhost used for gap calculations.
     fn set_ghost(&mut self, ghost: Option<&PyLiveGhost>) {
         self.inner.set_ghost(ghost.map(|g| g.inner.clone()));
     }
 
+    /// Feeds one raw GpsFix into the recorder.
     fn push(&mut self, fix: &PyGpsFix) {
         self.inner.push(fix.inner);
     }
 
+    /// Pauses moving-time accumulation.
     fn pause(&mut self) {
         self.inner.pause();
     }
+    /// Resumes moving-time accumulation.
     fn resume(&mut self) {
         self.inner.resume();
     }
 
     #[pyo3(signature = (distance_m, moving_s))]
+    /// Seeds the recorder's distance and moving time from a known state.
     fn seed(&mut self, distance_m: f64, moving_s: f64) -> PyResult<()> {
         let distance_m = non_negative("distance_m", distance_m)?;
         let moving_s = non_negative("moving_s", moving_s)?;
@@ -1657,42 +1785,51 @@ impl PyLiveRecorder {
         Ok(())
     }
 
+    /// Marks the recording as finished (state transition, not cleanup).
     fn finish(&mut self) {
         self.inner.finish();
     }
+    /// Marks the route as complete (state transition, not cleanup).
     fn complete_route(&mut self) {
         self.inner.complete_route();
     }
 
     #[getter]
+    /// Distance recorded along the route, in metres.
     fn distance_m(&self) -> Py<PyAny> {
         callable_float(self.inner.distance().meters())
     }
 
     #[getter]
+    /// Accumulated moving time in seconds.
     fn moving_s(&self) -> Py<PyAny> {
         callable_float(self.inner.moving().as_secs())
     }
 
     #[getter]
+    /// Current pace in metres per second.
     fn pace_mps(&self) -> Py<PyAny> {
         callable_float(self.inner.pace().mps())
     }
 
     #[getter]
+    /// Total length of the bound route, in metres.
     fn loop_length_m(&self) -> Py<PyAny> {
         callable_float(self.inner.loop_length().meters())
     }
 
+    /// Returns the current LiveSnapshot.
     fn snapshot(&self) -> PyLiveSnapshot {
         PyLiveSnapshot::from(self.inner.snapshot())
     }
 
+    /// Returns the current LiveGhostSnapshot, or None.
     fn ghost_snapshot(&self) -> Option<PyLiveGhostSnapshot> {
         self.inner.ghost_snapshot().map(PyLiveGhostSnapshot::from)
     }
 
     #[getter]
+    /// Elapsed seconds associated with the current gap.
     fn elapsed_for_gap_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed_for_gap().as_secs())
     }
@@ -1707,6 +1844,7 @@ impl PyLiveRecorder {
     }
 }
 
+/// State of a ReplaySession at one moment in time.
 #[pyclass(name = "ReplaySnapshot", module = "against_yesterday")]
 struct PyReplaySnapshot {
     #[pyo3(get)]
@@ -1801,6 +1939,7 @@ impl PyReplaySnapshot {
     }
 }
 
+/// Deterministic, time-driven replay of recorded GpsFixes.
 #[pyclass(name = "ReplaySession", module = "against_yesterday")]
 struct PyReplaySession {
     inner: ReplaySession,
@@ -1810,6 +1949,7 @@ struct PyReplaySession {
 impl PyReplaySession {
     #[new]
     #[pyo3(signature = (fixes, route=None, ghost=None))]
+    /// Creates a deterministic replay of fixes, with optional route and ghost.
     fn new(fixes: Vec<PyGpsFix>, route: Option<&PyRoute>, ghost: Option<&PyLiveGhost>) -> Self {
         let fixes = fixes.into_iter().map(|f| f.inner).collect();
         let route = route.map(|r| r.inner.clone());
@@ -1820,16 +1960,19 @@ impl PyReplaySession {
     }
 
     #[getter]
+    /// Total replay duration in seconds.
     fn duration_s(&self) -> Py<PyAny> {
         callable_float(self.inner.duration().as_secs())
     }
 
     #[getter]
+    /// Current replay position in seconds.
     fn elapsed_s(&self) -> Py<PyAny> {
         callable_float(self.inner.elapsed().as_secs())
     }
 
     #[getter]
+    /// Current ReplayState.
     fn state(&self) -> Py<PyAny> {
         let (member, value) = match self.inner.state() {
             RustReplayState::Playing => ("PLAYING", "playing"),
@@ -1839,27 +1982,33 @@ impl PyReplaySession {
         enum_value("ReplayState", member, value)
     }
 
+    /// Starts or resumes replay.
     fn play(&mut self) {
         self.inner.play();
     }
+    /// Pauses replay.
     fn pause(&mut self) {
         self.inner.pause();
     }
+    /// Sets the playback speed multiplier.
     fn set_speed(&mut self, speed: f64) -> PyResult<()> {
         self.inner.set_speed(positive("speed", speed)?);
         Ok(())
     }
+    /// Seeks to elapsed_s seconds.
     fn seek(&mut self, elapsed_s: f64) -> PyResult<()> {
         let elapsed_s = non_negative("elapsed_s", elapsed_s)?;
         self.inner.seek(Duration::from_secs(elapsed_s));
         Ok(())
     }
+    /// Advances the replay by delta_s and returns a ReplaySnapshot.
     fn advance(&mut self, delta_s: f64) -> PyResult<PyReplaySnapshot> {
         let delta_s = non_negative("delta_s", delta_s)?;
         Ok(PyReplaySnapshot::from(
             self.inner.advance(Duration::from_secs(delta_s)),
         ))
     }
+    /// Returns the current ReplaySnapshot.
     fn snapshot(&self) -> PyReplaySnapshot {
         PyReplaySnapshot::from(self.inner.snapshot())
     }
@@ -1873,6 +2022,7 @@ impl PyReplaySession {
     }
 }
 
+/// Thresholds for deciding whether two tracks match.
 #[pyclass(name = "MatchConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyMatchConfig {
@@ -1894,6 +2044,7 @@ struct PyMatchConfig {
 impl PyMatchConfig {
     #[new]
     #[pyo3(signature = (lateral_tolerance_m=25.0, min_spatial_overlap=0.6, min_distance_ratio=0.70, max_distance_ratio=1.45, max_start_distance_m=150.0, max_end_distance_m=150.0))]
+    /// Creates thresholds for route matching.
     fn new(
         lateral_tolerance_m: f64,
         min_spatial_overlap: f64,
@@ -1948,6 +2099,7 @@ impl From<&PyMatchConfig> for RustMatchConfig {
     }
 }
 
+/// Structured geometric comparison of two tracks.
 #[pyclass(name = "MatchScore", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyMatchScore {
@@ -1971,6 +2123,7 @@ struct PyMatchScore {
 #[pymethods]
 impl PyMatchScore {
     #[pyo3(signature = (config=None))]
+    /// Applies a MatchConfig (or defaults) to decide if this is a match.
     fn is_match(&self, config: Option<PyMatchConfig>) -> bool {
         let cfg = config
             .as_ref()
@@ -2002,6 +2155,7 @@ impl From<RustMatchScore> for PyMatchScore {
     }
 }
 
+/// Scores two tracks geometrically in the given direction.
 #[pyfunction]
 #[pyo3(signature = (a, b, config=None))]
 fn compare_tracks(
@@ -2020,6 +2174,7 @@ fn compare_tracks(
     PyMatchScore::from(score)
 }
 
+/// Scores two tracks in either direction; returns None if neither matches.
 #[pyfunction]
 #[pyo3(signature = (a, b, config=None))]
 fn compare_tracks_either_direction(
@@ -2038,6 +2193,7 @@ fn compare_tracks_either_direction(
         .map(PyMatchScore::from)
 }
 
+/// Parameters for merging a cluster of tracks into one Route.
 #[pyclass(name = "CanonicalizeConfig", module = "against_yesterday", from_py_object)]
 #[derive(Clone)]
 struct PyCanonicalizeConfig {
@@ -2051,6 +2207,7 @@ struct PyCanonicalizeConfig {
 impl PyCanonicalizeConfig {
     #[new]
     #[pyo3(signature = (step_m=20.0, max_lateral_m=40.0))]
+    /// Creates parameters for canonicalization.
     fn new(step_m: f64, max_lateral_m: f64) -> PyResult<Self> {
         Ok(PyCanonicalizeConfig {
             step_m: positive("step_m", step_m)?,
@@ -2075,6 +2232,7 @@ impl From<&PyCanonicalizeConfig> for RustCanonicalizeConfig {
     }
 }
 
+/// Merges recordings of the same route into one canonical Route.
 #[pyfunction]
 #[pyo3(signature = (tracks, config=None))]
 fn canonicalize_route(
@@ -2093,6 +2251,7 @@ fn canonicalize_route(
     })
 }
 
+/// Outcome of adding a track to a RouteCatalog.
 #[pyclass(name = "TrackAddition", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyTrackAddition {
@@ -2116,6 +2275,7 @@ impl PyTrackAddition {
     }
 }
 
+/// One route discovered by RouteCatalog.
 #[pyclass(name = "DiscoveredRoute", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyDiscoveredRoute {
@@ -2129,6 +2289,7 @@ struct PyDiscoveredRoute {
 #[pymethods]
 impl PyDiscoveredRoute {
     #[getter]
+    /// Representative Track of this discovered route.
     fn representative(&self) -> PyTrack {
         self.representative.clone()
     }
@@ -2151,6 +2312,7 @@ fn py_discovered_route(route: &RustDiscoveredRoute) -> PyDiscoveredRoute {
     }
 }
 
+/// Iterator over DiscoveredRoute values.
 #[pyclass(name = "DiscoveredRouteIterator", module = "against_yesterday")]
 struct PyDiscoveredRouteIterator {
     routes: std::vec::IntoIter<PyDiscoveredRoute>,
@@ -2174,6 +2336,7 @@ impl PyDiscoveredRouteIterator {
     }
 }
 
+/// Incrementally clusters recordings into canonical routes.
 #[pyclass(name = "RouteCatalog", module = "against_yesterday")]
 struct PyRouteCatalog {
     inner: RustRouteCatalog,
@@ -2183,6 +2346,7 @@ struct PyRouteCatalog {
 impl PyRouteCatalog {
     #[new]
     #[pyo3(signature = (config=None))]
+    /// Creates an empty catalog with optional MatchConfig.
     fn new(config: Option<PyMatchConfig>) -> Self {
         let cfg = config
             .as_ref()
@@ -2193,6 +2357,7 @@ impl PyRouteCatalog {
         }
     }
 
+    /// Adds one track; returns whether it matched an existing route.
     fn add_track(&mut self, track: &PyTrack) -> PyTrackAddition {
         let add = self.inner.add_track(&track.inner);
         PyTrackAddition {
@@ -2202,10 +2367,12 @@ impl PyRouteCatalog {
         }
     }
 
+    /// Number of discovered routes.
     fn route_count(&self) -> usize {
         self.inner.route_count()
     }
 
+    /// Returns a list of DiscoveredRoute values.
     fn routes(&self) -> Vec<PyDiscoveredRoute> {
         self.inner
             .routes()
@@ -2230,6 +2397,7 @@ impl PyRouteCatalog {
         self.inner.route_count()
     }
 
+    /// Returns the representative Track for route_id, or None.
     fn representative(&self, route_id: usize) -> Option<PyTrack> {
         self.inner
             .representative(route_id)
@@ -2241,6 +2409,7 @@ impl PyRouteCatalog {
     }
 }
 
+/// Coverage and quality flags for a track's analytics.
 #[pyclass(name = "AnalyticsQuality", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyAnalyticsQuality {
@@ -2281,6 +2450,7 @@ impl PyAnalyticsQuality {
     }
 }
 
+/// Derived pace, elevation and quality statistics for a Track.
 #[pyclass(name = "TrackAnalytics", module = "against_yesterday")]
 #[derive(Clone)]
 struct PyTrackAnalytics {
@@ -2337,6 +2507,7 @@ struct PyTrackAnalytics {
 
 #[pymethods]
 impl PyTrackAnalytics {
+    /// Serializes the analytics to a JSON string.
     fn to_json(&self) -> String {
         self.inner_json.clone()
     }
@@ -2382,9 +2553,11 @@ impl From<RustTrackAnalytics> for PyTrackAnalytics {
     }
 }
 
+/// Parses GPX data (str, bytes or path-like) into a Track.
 #[pyfunction]
-fn parse_gpx(data: &str) -> PyResult<PyTrack> {
-    PyTrack::from_gpx(data)
+#[pyo3(signature = (data))]
+fn parse_gpx(data: &Bound<'_, PyAny>) -> PyResult<PyTrack> {
+    track_from_gpx_input(data)
 }
 
 #[pymodule]

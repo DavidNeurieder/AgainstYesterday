@@ -513,7 +513,7 @@ pub struct ProgressionEvent {
     pub previous_seconds: Option<f64>,
 }
 
-/// Computes PB progression events for [attempts], preserving original indices.
+/// Computes PB progression events for `attempts`, preserving original indices.
 /// Only attempts with positive duration that strictly improve the standing best
 /// (seed included) emit an event.
 #[must_use]
@@ -546,7 +546,7 @@ pub fn pb_progression(
     events
 }
 
-/// 1-based rank of attempt at [target_index] among eligible attempts (positive
+/// 1-based rank of attempt at `target_index` among eligible attempts (positive
 /// duration) ordered by fastest duration first (deterministic tiebreak: earlier
 /// start, then lower index), or `None` if out of range/ineligible.
 #[must_use]
@@ -812,11 +812,11 @@ pub struct PaceAnalysis {
 }
 
 impl PaceAnalysis {
-    /// Builds the analysis from a recorded [track] and the route's PB.
+    /// Builds the analysis from a recorded `track` and the route's PB.
     ///
-    /// [route_start] is the course's first geometry point (used for the
-    /// start-offset correction), [route_meters] the course length and
-    /// [track_meters] the distance this attempt covered.
+    /// `route_start` is the course's first geometry point (used for the
+    /// start-offset correction), `route_meters` the course length and
+    /// `track_meters` the distance this attempt covered.
     #[must_use]
     pub fn compute(
         track: &[TrackPoint],

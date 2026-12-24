@@ -26,6 +26,20 @@ def test_parse_gpx_and_stats():
     assert len(track.coordinates()) == 3
 
 
+@pytest.mark.parametrize("factory", [ay.parse_gpx, ay.Track.from_gpx])
+def test_gpx_input_accepts_str_bytes_and_pathlike(factory, tmp_path):
+    xml = sample_gpx()
+    path = tmp_path / "sample.gpx"
+    path.write_text(xml, encoding="utf-8")
+
+    assert factory(xml).point_count == 3
+    assert factory(xml.encode("utf-8")).point_count == 3
+    assert factory(path).point_count == 3
+
+    with pytest.raises(ay.InvalidInputError):
+        factory(123)
+
+
 def test_filter_simplify_resample_and_write(tmp_path):
     track = ay.parse_gpx(sample_gpx())
     filtered, report = track.filter()

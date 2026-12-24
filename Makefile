@@ -205,7 +205,7 @@ engine-fmt:
 	cargo fmt --all --check
 
 engine-doc:
-	cargo doc --no-deps
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
 # Python bindings (python/, built with maturin/PyO3 against rust/gps-engine).
 # Uses a local virtual environment at $(PYTHON_VENV) by default.
@@ -259,6 +259,14 @@ check-versions: ## Verify toolchain versions are consistent across sources
 	@echo "NDK (script):   (resolved from build.gradle.kts at build time)"
 	@echo "versions.yml:"
 	@cat versions.yml | grep -v '^#' | grep -v '^$$'
+	@echo "== Package versions (from app/pubspec.yaml: $(VERSION_NAME)) =="
+	@for spec in Cargo.toml python/Cargo.toml python/pyproject.toml; do \
+	  actual=$$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$$spec" | head -1); \
+	  if [ "$$actual" != "$(VERSION_NAME)" ]; then \
+	    echo "error: $$spec has version $$actual, expected $(VERSION_NAME)" >&2; exit 1; \
+	  fi; \
+	  echo "$$spec: $$actual"; \
+	done
 
 test:
 	cd app && flutter test

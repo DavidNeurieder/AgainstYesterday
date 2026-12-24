@@ -312,7 +312,7 @@ impl Default for CursorConfig {
 /// At any moment [`FilterCursor::distance`] tracks the engine's
 /// `distance_after` for the fixes seen *so far*. Because the batch filter keeps
 /// the last point unconditionally, the undecided final segment is counted too —
-/// unless its step is an implausible jump ([`fix_is_jump`]), in which case it is
+/// unless its step is an implausible jump (`fix_is_jump`), in which case it is
 /// withheld until the next fix corroborates it as a real teleport or refutes it
 /// as a spike (which is then retracted).
 #[derive(Debug, Clone)]

@@ -23,8 +23,20 @@ final class RustEngineService implements EngineService {
   RustEngineService(this._ffi);
 
   /// Loads and wraps the shared library found at [libraryPath].
-  factory RustEngineService.open(String libraryPath) =>
-      RustEngineService(GpsEngineFfi.open(libraryPath));
+  ///
+  /// Rejects libraries whose C ABI version does not match
+  /// [kGpsCapiAbiVersion] before any request is encoded against them.
+  factory RustEngineService.open(String libraryPath) {
+    final ffi = GpsEngineFfi.open(libraryPath);
+    final abi = ffi.abiVersion;
+    if (abi != kGpsCapiAbiVersion) {
+      throw ArgumentError(
+        'Incompatible Rust engine C ABI in $libraryPath: '
+        'expected $kGpsCapiAbiVersion, got $abi.',
+      );
+    }
+    return RustEngineService(ffi);
+  }
 
   final GpsEngineFfi _ffi;
 

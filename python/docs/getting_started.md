@@ -73,10 +73,15 @@ from pathlib import Path
 import against_yesterday as ay
 
 track = ay.Track.from_gpx_path(Path("run.gpx"))  # str or os.PathLike
+track = ay.parse_gpx(Path("run.gpx"))            # str, bytes, or os.PathLike
 track.to_gpx_path("cleaned.gpx")
 ```
 
-Malformed files raise `ParseError` and write failures raise `GpxWriteError`.
+`parse_gpx()` / `Track.from_gpx()` treat `str` and `bytes` as GPX content and
+`os.PathLike` values as paths (resolved via `os.fspath()`), so
+`Path("run.gpx").read_bytes()` works without decoding. Malformed files raise
+`ParseError`, unsupported input types raise `InvalidInputError`, and write
+failures raise `GpxWriteError`.
 Both are available from `against_yesterday.errors` and from the top-level
 package; both derive from `GpxError` and `ValueError`. Catch
 `ay.AgainstYesterdayError` to handle any error from this package.

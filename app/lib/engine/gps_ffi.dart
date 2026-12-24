@@ -27,6 +27,10 @@ typedef _NativeFn =
 typedef _DartFn =
     int Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Uint64>);
 
+/// Wire-format version this client understands (`gps_capi_abi_version`).
+/// Must match `CAPI_ABI_VERSION` in `rust/gps-engine/src/capi.rs`.
+const int kGpsCapiAbiVersion = 1;
+
 /// Error thrown when the Rust engine reports a nonzero status.
 class GpsEngineException implements Exception {
   const GpsEngineException(this.status, this.message);
@@ -95,6 +99,10 @@ final class GpsEngineFfi {
       .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
         'gps_capi_version',
       );
+  late final int Function() _abiVersion = _lib
+      .lookupFunction<Uint32 Function(), int Function()>(
+        'gps_capi_abi_version',
+      );
   late final Pointer<Utf8> Function() _lastError = _lib
       .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
         'gps_last_error',
@@ -104,6 +112,9 @@ final class GpsEngineFfi {
 
   /// Engine version string (`<major>.<minor>.<patch>`).
   String get version => _version().toDartString();
+
+  /// Wire-format version of the loaded cdylib.
+  int get abiVersion => _abiVersion();
 
   /// Human-readable text of the most recent engine error.
   String get lastError => _lastError().toDartString();

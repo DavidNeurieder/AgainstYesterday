@@ -18,6 +18,10 @@
 //! Every handler validates pointers and bounds before touching memory and
 //! catches panics at the boundary so an engine bug can never unwind foreign
 //! code.
+//!
+//! The public contract (symbols, wire format, ownership, versioning) is
+//! published in `include/gps_engine.h` and `docs/capi_v1.md`; callers should
+//! check [`gps_capi_abi_version`] at load time.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -90,6 +94,11 @@ pub extern "C" fn gps_last_error() -> *const c_char {
     LAST_ERROR.with(|err| err.borrow().as_ptr() as *const c_char)
 }
 
+/// Wire-format version of this C API. Increment only on a breaking layout
+/// change; additive fields appended to responses keep the same ABI version.
+/// See `docs/capi_v1.md` and `include/gps_engine.h`.
+pub const CAPI_ABI_VERSION: u32 = 1;
+
 /// A fixed, process-lifetime C string holding the engine version
 /// (`"<major>.<minor>.<patch>"`).
 #[unsafe(no_mangle)]
@@ -103,6 +112,13 @@ pub extern "C" fn gps_capi_version() -> *const c_char {
         unsafe { CStr::from_ptr(c.as_ptr()) }
     }
     version().as_ptr()
+}
+
+/// Returns [`CAPI_ABI_VERSION`] so a caller can reject an incompatible cdylib
+/// before making any request.
+#[unsafe(no_mangle)]
+pub extern "C" fn gps_capi_abi_version() -> u32 {
+    CAPI_ABI_VERSION
 }
 
 /// Frees a buffer previously returned by a `gps_*` call.
@@ -2417,6 +2433,37 @@ mod tests {
             process_track,
         );
         assert_eq!(status, ST_INVALID);
+    }
+
+    #[test]
+    fn abi_version_is_stable() {
+        assert_eq!(gps_capi_abi_version(), CAPI_ABI_VERSION);
+        assert_eq!(CAPI_ABI_VERSION, 1);
+    }
+
+    #[test]
+    fn c_header_declares_every_exported_symbol() {
+        let header = include_str!("../include/gps_engine.h");
+        let source = include_str!("capi.rs");
+        let mut checked = 0;
+        for line in source.lines() {
+            let Some(rest) = line
+                .strip_prefix("pub extern \"C\" fn ")
+                .or_else(|| line.strip_prefix("pub unsafe extern \"C\" fn "))
+            else {
+                continue;
+            };
+            let name = rest.split('(').next().expect("function name");
+            assert!(
+                header.contains(name),
+                "include/gps_engine.h is missing declaration for {name}"
+            );
+            checked += 1;
+        }
+        assert!(
+            checked >= 30,
+            "expected the full C ABI surface, found {checked}"
+        );
     }
 
     #[test]

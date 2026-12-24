@@ -9,6 +9,23 @@ documented here, grouped by the implementation milestones in
 
 ## [Unreleased]
 
+### Usability
+
+- Published the Rust engine's C ABI v1 contract in
+  `rust/gps-engine/include/gps_engine.h` and `rust/gps-engine/docs/capi_v1.md`.
+  Added `gps_capi_abi_version()` and a load-time version check in the Flutter
+  client so an incompatible cdylib is rejected before any request is encoded.
+- Added `gps_engine::prelude`, a runnable crate-level doctest, `--version` on
+  the CLI and `cargo install` instructions. Fixed all rustdoc warnings and
+  made `make engine-doc` deny warnings.
+- Every public Python class, function and method now has a `__doc__` string;
+  pytest verifies the `_native.pyi` stubs, docstrings and documented examples
+  against the compiled extension.
+- `parse_gpx()` and `Track.from_gpx()` accept `bytes` and `os.PathLike` in
+  addition to `str`.
+- Aligned the Rust crate and Python package versions (0.2.0) with the app and
+  added a `check-versions` assertion.
+
 ### Security
 
 - Android Auto Backup is disabled (`android:allowBackup="false"`) and the

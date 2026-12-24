@@ -15,12 +15,29 @@
 //!     → Attempt → Performance → Ghost
 //! ```
 //!
-//! Currently implemented: domain value types ([`units`]), the [`geo`]
-//! primitives, the [`track`] model with construction-time validation and
-//! processing, GPX input ([`gpx`]), synthetic generation ([`synthetic`]),
-//! the [`route`] model with matching/discovery/canonicalization, the
-//! [`attempt`] representation (GPS → route distance → elapsed time), and
-//! race analysis ([`ghost`]).
+//! For C consumers, `include/gps_engine.h` and `docs/capi_v1.md` document the
+//! ABI v1 wire format; check `gps_capi_abi_version()` before making requests.
+//!
+//! ```rust
+//! use gps_engine::prelude::*;
+//!
+//! let points: Vec<TrackPoint> = (0..40)
+//!     .map(|i| {
+//!         let timestamp = Timestamp::from_unix_ms(1_700_000_000_000 + i * 1_000);
+//!         let coord = Coordinate::new(52.5 + i as f64 * 0.0001, 13.4).expect("valid coordinate");
+//!         TrackPoint::new(timestamp, coord)
+//!     })
+//!     .collect();
+//! let track = Track::new(points).expect("valid track");
+//! let (filtered, _report) = filter(&track, &FilterConfig::default());
+//! let simplified = simplify(&filtered, &SimplifyConfig::default());
+//! let geometry = simplified.points().iter().map(|p| p.coordinate()).collect();
+//! let route = Route::new(geometry).expect("valid route");
+//! let reference = Attempt::from_track(&simplified, &route);
+//! let current = Attempt::from_track(&filtered, &route);
+//! let ghost = Ghost::new(reference, current);
+//! assert!(ghost.state_at_distance(Distance::from_meters(50.0)).is_some());
+//! ```
 
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -31,6 +48,21 @@
 // exception is the [`capi`] module, which must touch raw pointers at the
 // FFI boundary; every unsafe block there carries a documented SAFETY note,
 // enforced by `clippy::undocumented_unsafe_blocks`.
+
+/// Convenient re-exports for the standard `GPX → Track → Route → Attempt → Ghost`
+/// pipeline. Import with `use gps_engine::prelude::*;`.
+pub mod prelude {
+    pub use crate::attempt::{Attempt, AttemptAxis, AttemptSample};
+    pub use crate::geo::Coordinate;
+    pub use crate::ghost::{Ghost, GhostSnapshot, GhostState};
+    pub use crate::gpx::{parse_gpx, read_gpx, read_gpx_file, write_gpx, write_gpx_file};
+    pub use crate::route::{MatchConfig, MatchScore, Route, compare, compare_either_direction};
+    pub use crate::track::{
+        FilterConfig, MovingConfig, SimplifyConfig, Track, TrackPoint, filter,
+        resample_by_distance, simplify,
+    };
+    pub use crate::units::{Distance, Duration, Speed, Timestamp};
+}
 
 /// Uncertainty-aware estimation contracts (additive, no behavior change).
 pub mod estimate;

@@ -37,14 +37,18 @@ Run all commands below with the interpreter that has the bindings installed
 from pathlib import Path
 import against_yesterday as ay
 
-track = ay.parse_gpx(xml_string)            # GPX text
+track = ay.parse_gpx(xml_string)            # GPX text (str or bytes)
+track = ay.parse_gpx(Path("run.gpx"))       # os.PathLike
 track = ay.Track.from_gpx_path(Path("run.gpx"))  # str or os.PathLike
 xml = track.to_gpx()                        # GPX text
 track.to_gpx_path(Path("processed.gpx"))    # str or os.PathLike
 ```
 
-Reading malformed or incomplete GPX raises a `ParseError`; write failures raise
-`GpxWriteError`. Both derive from `GpxError`.
+`parse_gpx()` and `Track.from_gpx()` accept GPX content as `str` or `bytes`, or
+a file path as `os.PathLike` (with `os.fspath()`). Passing a plain `str` always
+means GPX content, not a path — use `Path(...)` for paths. Reading malformed or
+incomplete GPX raises a `ParseError`; write failures raise `GpxWriteError`. Both
+derive from `GpxError`.
 
 ## Track processing
 

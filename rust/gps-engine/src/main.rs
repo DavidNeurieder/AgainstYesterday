@@ -54,6 +54,10 @@ fn main() {
             usage();
             Ok(())
         }
+        "--version" | "-V" => {
+            println!("gps-engine {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         other => Err(format!("unknown command: {other}")),
     };
 
@@ -78,6 +82,8 @@ usage:
   gps-engine evaluate   ./testdata/synthetic/
   gps-engine quality    [--json path]
   gps-engine benchmark  ./tracks/
+  gps-engine --version
+  gps-engine --help
 
 `map` writes a self-contained HTML page that overlays the tracks on a
 MapLibre basemap (OpenStreetMap data, fetched when the page is opened) and
